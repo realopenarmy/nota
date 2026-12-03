@@ -11,7 +11,7 @@ Copyright (c) 2026 RealOpenArmy. All rights reserved. Source-available, **non-co
 
 ## Play with friends
 
-Each friend runs their own copy of the Nota bot. One types `new shared game` and gets a room code (like `K7P3`); the others type `join K7P3` to their own Nota; the host types `start` (or `start 5` for a 5-letter word). Turns go in join order, host first, 5 minutes each (then a 1-minute warning, then the turn passes). On your turn, type words for clues; a full-length word is your call and ends your turn. Every Nota draws the same board from the server, with each player's colour dot and whose turn it is. With turn alerts on, the server wakes each player's Nota when it's their turn (see `PLAYBOOK.md`).
+Each friend runs their own copy of the Nota bot. One types `new shared game` and gets a room code (like `K7P3`), then invites friends with `invite @handle` (their Nota tells them; they type `join`) or texts them the code (they type `join K7P3` to their own Nota); the host types `start` (or `start 5` for a 5-letter word). Turns go in join order, host first, 5 minutes each (then a 1-minute warning, then the turn passes). On your turn, type words for clues; a full-length word is your call and ends your turn. Every Nota draws the same board from the server, with each player's colour dot and whose turn it is. With turn alerts on, the server wakes each player's Nota when it's their turn (see `PLAYBOOK.md`).
 
 ## Install
 
@@ -35,6 +35,7 @@ Every command prints one JSON line:
 | `nota scores --chat C` | Leaderboard. |
 | `nota rules` / `nota help` | Rules text. |
 | `nota event --chat C '<webhook JSON>'` (or `-` for stdin) | Handle a shared-game turn alert. Re-reads the room from the server and returns the message to post, or `ignored` (stale, duplicate, another room, not in a room). |
+| `nota handle set @x` / `show` / `clear` | Opt in to direct invites: claim the owner's X handle on the server for this Nota. A random owner key is made on first use and kept in `state/shared/handle.json` (mode 600); the server stores only its hash, so the first claim wins and only this Nota can update it (e.g. a new webhook), read its invites or release it. `show` never prints the key. |
 | `nota webhook set --url URL [--key KEY]` / `show` / `clear` | This Nota's turn-alert webhook (a routine webhook URL and its sender key; `Bearer ` prefix optional). Stored in `state/shared/webhook.json` (mode 600) and sent only to the server. `show` never prints the key. |
 | `nota server` | The shared-game server URL in use. |
 | `nota warm` | Pre-draw the paper backgrounds (about 4 s, once). |
@@ -49,11 +50,12 @@ What `say` does with a message:
 
 - `new game` (or `new game 5`, 3 to 10 letters), `vote cancel`, `board`, `scores`, `rules`, `help`: that command. After a win or cancel nothing restarts by itself; type `new game`.
 - `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` (or `start 5`) and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
+- `invite @ben` (up to 5 handles, each with `@`; any player, in the lobby or between rounds), `invites` (pending invites to this Nota's handle), and plain `join` (accepts the newest invite; with no invite waiting it is still a guess during a solo game, and inside a room it stays a word).
 - While the chat is in a shared room, words, `vote cancel`, `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched.
 - One word, with or without trailing `.!?,`: a guess. An old `probe` or `call` prefix before the word is still accepted.
 - Anything else, or a lone word when no game is running, or lone chatter that is not a word (`lol`, `hahaha`): `ignored`.
 
-Shared statuses: `shared_created`, `shared_joined`, `in_room`, `started`, `game_active`, `probed`, `wrong_call`, `won`, `not_your_turn`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `left`, `room_closed`, `rate_limited`, `error` (server unreachable); events: `your_turn`, `one_minute_left`, `turn_skipped`, `game_over`, `game_started`, `player_joined`, `player_left`.
+Shared statuses: `shared_created`, `shared_joined`, `invited`, `invites`, `no_invites`, `in_room`, `started`, `game_active`, `probed`, `wrong_call`, `won`, `not_your_turn`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `left`, `room_closed`, `rate_limited`, `error` (server unreachable); events: `your_turn`, `one_minute_left`, `turn_skipped`, `game_over`, `game_started`, `player_joined`, `player_left`, `invited`.
 
 Statuses: `started`, `game_active`, `probed` (clue), `wrong_call`, `won`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `rules`, `no_game`, `ignored`.
 
@@ -74,6 +76,8 @@ Extra fields: `a`, `b` (clue), `length`, `word` + `winner` + `points` (on `won`)
 Server URL: `NOTA_SERVER`, else `state/shared/server.txt`, else `server.txt` in the project, else `https://nota-server.openarmyqa.workers.dev`.
 
 Turn alerts: the player's Nota registers its webhook (URL + optional sender key) when it creates or joins a room, and `nota webhook set` updates rooms it is already in. The server POSTs `{"context": "...", "nota_event": {"v":1, "id", "type", "room", "round", "player", "at", ...}}` with `Authorization: Bearer <key>` and `Idempotency-Key: <id>`. `nota event` uses the payload only to know *what* happened: it checks the room and event id, then reads the room with its own token, so a forged or replayed payload can't put new text in the chat.
+
+Direct invites: `invite @x` posts to `/rooms/CODE/invite`; the room checks the token, the room state (lobby or over) and its budget (10 invites per room per rolling hour), then hands each handle to that handle's record (a Durable Object named `@x`). A claimed handle stores the invite (24 hours, newest 20) and, if it has a webhook, gets an `invited` event (`{"type": "invited", "id", "room", "from", "length", "handle", ...}`). The inviter learns only "sent" or "hasn't set up invites"; anyone else asking about a handle gets the same 401 whether it exists or not. `nota event` checks an `invited` event against `/handles/x/invites` (owner key) before saying anything, and plain `join` takes the newest invite whose room is still open.
 
 ## Speed
 

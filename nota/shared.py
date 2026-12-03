@@ -9,6 +9,8 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
+import secrets
 import socket
 import time
 import urllib.error
@@ -70,6 +72,110 @@ def save_webhook(url: str | None, key: str | None) -> None:
         return
     write_atomic(f, {"url": url, "key": key or None})
     os.chmod(f, 0o600)
+
+
+# ---------- handle (direct invites) ----------
+# The owner opts in with `nota handle set @x`. The server keeps a hash of a random owner key that only
+# this Nota holds, so a claimed handle can't be taken over, and only this Nota can read its invites.
+
+HANDLE_RX = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
+CONFIG_FILES = ("webhook.json", "handle.json")
+
+
+def handle_file() -> Path:
+    return shared_dir() / "handle.json"
+
+
+def load_handle() -> dict | None:
+    f = handle_file()
+    if not f.exists():
+        return None
+    try:
+        d = json.loads(f.read_text())
+    except ValueError:
+        return None
+    return d if d.get("handle") and d.get("owner_key") else None
+
+
+def _save_handle(d: dict) -> None:
+    write_atomic(handle_file(), d)
+    os.chmod(handle_file(), 0o600)
+
+
+def clean_handle(raw: str | None) -> str | None:
+    m = HANDLE_RX.match((raw or "").strip())
+    return m.group(1).lower() if m else None
+
+
+def set_handle(raw: str) -> dict:
+    h = clean_handle(raw)
+    if not h:
+        return {"status": "rejected", "message": "That isn't an X handle (1 to 15 letters, digits or _)."}
+    old = load_handle()
+    key = old["owner_key"] if old else secrets.token_urlsafe(32)
+    if old and old["handle"] != h:
+        try:
+            call(f"/handles/{old['handle']}/release", {"owner_key": key}, server=old.get("server"))
+        except ServerError:
+            pass
+    srv = server_url()
+    code, body = call(f"/handles/{h}/claim", {"owner_key": key, **_hook_fields()}, retry=False, server=srv)
+    if code == 409:
+        return {"status": "taken", "message": body.get("message", f"@{h} is already claimed by another Nota.")}
+    if code >= 400:
+        return {"status": "rejected", "message": body.get("message", "The server said no.")}
+    _save_handle({"handle": h, "owner_key": key, "server": srv, "seen": (old or {}).get("seen", [])})
+    alerts = "" if load_webhook() else " Turn alerts are off, so invites show up when you type invites."
+    return {"status": "ok", "handle": f"@{h}", "webhook": bool(load_webhook()),
+            "message": f"Invites are on for @{h}. Friends can type invite @{h} in their shared room.{alerts}"}
+
+
+def clear_handle() -> dict:
+    d = load_handle()
+    if not d:
+        return {"status": "ok", "handle": None, "message": "No handle was set."}
+    try:
+        call(f"/handles/{d['handle']}/release", {"owner_key": d["owner_key"]}, server=d.get("server"))
+    except ServerError:
+        return {"status": "error", "message": "Couldn't reach the server; the handle is still set. Try again."}
+    handle_file().unlink(missing_ok=True)
+    return {"status": "ok", "handle": None, "message": f"Invites are off; @{d['handle']} is released."}
+
+
+def show_handle() -> dict:
+    d = load_handle()
+    return {"status": "ok", "handle": f"@{d['handle']}" if d else None, "webhook": bool(load_webhook())}
+
+
+def _refresh_handle_hook() -> bool:
+    """After the webhook changes, re-claim the handle (same key) so invites wake the new routine."""
+    d = load_handle()
+    if not d:
+        return False
+    try:
+        code, _ = call(f"/handles/{d['handle']}/claim", {"owner_key": d["owner_key"], **_hook_fields()},
+                       server=d.get("server"))
+        return code < 400
+    except ServerError:
+        return False
+
+
+def _my_invites() -> tuple[dict | None, list[dict]]:
+    """(handle record, pending invites newest first). No handle: (None, [])."""
+    d = load_handle()
+    if not d:
+        return None, []
+    code, body = call(f"/handles/{d['handle']}/invites", {"owner_key": d["owner_key"]}, server=d.get("server"))
+    if code >= 400:
+        return d, []
+    return d, list(body.get("invites") or [])
+
+
+def _dismiss(d: dict, room: str) -> None:
+    try:
+        call(f"/handles/{d['handle']}/dismiss", {"owner_key": d["owner_key"], "room": room}, server=d.get("server"))
+    except ServerError:
+        pass
 
 
 def _hook_fields() -> dict:
@@ -233,7 +339,7 @@ def _next_round_line(st: dict) -> str:
     if host:
         parts.append(f"{host} types start for another round (or start 5 for a 5-letter word).")
     if code:
-        parts.append(f"Friends can join with join {code}.")
+        parts.append(f"Friends can join with join {code}, or invite them with invite @name.")
     return (" " + " ".join(parts)) if parts else ""
 
 
@@ -266,7 +372,8 @@ def _status_text(st: dict) -> str:
                 f"{_plural(n, 'guess', 'guesses')} so far. Order: {_order(st)}. {_turn_line(st)}")
     if st["status"] == "lobby":
         host_hint = "Type start when everyone's in." if st["players"] and st["host"] == st["you"] else f"Waiting for {st['host']} to type start."
-        return f"{_lobby_text(st)} Friends type join {st['code']} to their own Nota. {host_hint}"
+        return (f"{_lobby_text(st)} Invite friends with invite @name, or they type join {st['code']} "
+                f"to their own Nota. {host_hint}")
     return _over_text(st)
 
 
@@ -311,7 +418,8 @@ def create(chat: str, player: str, length: int | str | None = None) -> dict:
                    joined_at=time.time())
     alert = "" if load_webhook() else " (Turn alerts are off on this Nota, so type board to check on the game.)"
     length_note = f" Words will be {n} letters." if n else ""
-    msg = (f"Shared game {body['code']} is open.{length_note} Friends type join {body['code']} to their own Nota. "
+    msg = (f"Shared game {body['code']} is open.{length_note} Invite friends with invite @name, or send them "
+           f"the code: they type join {body['code']} to their own Nota. "
            f"Type start when everyone's in (2 to {st['limits']['max_players']} players). You go first.{alert}")
     return _res("shared_created", msg, room=body["code"])
 
@@ -327,7 +435,8 @@ def join(chat: str, player: str, code_raw: str) -> dict:
                           extra_headers=_test_fields()[0])
         if code >= 400:
             if body.get("status") in ("no_room", "bad_code"):
-                return _res("rejected", f"I can't find room {code_raw}. Check the code with whoever sent it.")
+                return _res("rejected", f"I can't find room {code_raw}. Check the code with whoever sent it.",
+                            reason="no_room")
             return _res("rejected", body.get("message", "The server said no."))
         st = body["state"]
         rec.update(room=body["code"], token=body["token"], name=st["you"], server=server_url(), seen=[],
@@ -467,7 +576,7 @@ def set_webhook(chat: str | None, url: str | None, key: str | None) -> dict:
     save_webhook(url, key)
     pushed = []
     for f in shared_dir().glob("*.json"):
-        if f.name == "webhook.json":
+        if f.name in CONFIG_FILES:
             continue
         try:
             rec = json.loads(f.read_text())
@@ -482,13 +591,114 @@ def set_webhook(chat: str | None, url: str | None, key: str | None) -> dict:
                     pushed.append(rec["room"])
             except ServerError:
                 pass
-    return {"status": "ok", "webhook": bool(url), "key": bool(key), "rooms_updated": pushed}
+    return {"status": "ok", "webhook": bool(url), "key": bool(key), "rooms_updated": pushed,
+            "handle_updated": _refresh_handle_hook()}
+
+
+# ---------- direct invites ----------
+
+def _join_names(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
+def _len_text(n) -> str:
+    return f"{n} letters" if n else "random length"
+
+
+def invite(chat: str, raw: list[str]) -> dict:
+    """Any player in a shared room can invite by X handle, in the lobby or between rounds."""
+    if not current_room(chat):
+        return _res("rejected", "Open a room first: type new shared game, then invite @ben.")
+    mine = load_handle()
+    me = [h for h in raw if clean_handle(h) and mine and clean_handle(h) == mine["handle"]]
+    handles = [h for h in raw if h not in me]
+    if not handles:
+        return _res("rejected", "That's this Nota's own handle. Invite a friend, like invite @ben.")
+    rec, body, alt = _act(chat, "invite", {"handles": handles}, retry=False)
+    if body is None:
+        return alt
+    code = rec.get("room")
+    s = body.get("status")
+    if s == "game_active":
+        return _res("rejected", f"A round is on. Invite friends when it ends, or send them the code {code} "
+                                f"(they can join any time with join {code}).")
+    if s in ("bad_handle", "full", "invite_limit"):
+        return _res("rejected", body.get("message", "The server said no."))
+    if s != "invited":
+        return _res("rejected", body.get("message", "The server said no."))
+    res = body.get("results") or []
+    sent = [f"@{r['handle']}" for r in res if r["status"] == "sent"]
+    unset = [f"@{r['handle']}" for r in res if r["status"] == "not_set_up"]
+    bad = [str(b) if str(b).startswith("@") else f"@{b}" for b in body.get("bad") or []]
+    parts = []
+    if sent:
+        parts.append(f"Invite{'s' if len(sent) > 1 else ''} sent to {_join_names(sent)}.")
+    if unset:
+        verb = "hasn't" if len(unset) == 1 else "haven't"
+        parts.append(f"{_join_names(unset)} {verb} set up Nota invites yet. Send them the code {code} instead.")
+    if bad:
+        parts.append(f"{_join_names(bad)} {'isn' if len(bad) == 1 else 'aren'}'t X handles.")
+    return _res("invited", " ".join(parts), room=code, sent=len(sent))
+
+
+def invites(chat: str) -> dict:
+    d, inv = _my_invites()
+    if not d:
+        return _res("invites", "Invites aren't turned on for this Nota yet. To join a friend's room, type join CODE.")
+    if not inv:
+        return _res("invites", "No invites waiting. To join a friend's room, type join CODE.")
+    now = time.time() * 1000
+    lines = [f"{i}. {x['from']} · room {x['room']} · {_len_text(x.get('length'))} · "
+             f"{max(1, int((x['exp'] - now) // 3600_000))}h left" for i, x in enumerate(inv, 1)]
+    tail = f"Type join for the newest, or join {inv[-1]['room']}." if len(inv) > 1 else "Type join to play."
+    return _res("invites", "Invites waiting:\n" + "\n".join(lines) + "\n" + tail)
+
+
+def join_invite(chat: str, player: str) -> dict:
+    """Plain `join`: accept the newest pending invite. status no_invites when there is none."""
+    d, inv = _my_invites()
+    for x in inv:
+        res = join(chat, player, x["room"])
+        if res.get("reason") == "no_room":
+            _dismiss(d, x["room"])
+            continue
+        if res["status"] in ("shared_joined", "board"):
+            _dismiss(d, x["room"])
+        return res
+    if d and inv:
+        return _res("no_invites", "Those invites have expired (the rooms closed). Ask for a new one, or type join CODE.")
+    return _res("no_invites", "No invites waiting. To join a friend's room, type join CODE.")
+
+
+def _invite_event(chat: str, ev: dict) -> dict:
+    d = load_handle()
+    if not d or str(ev.get("handle", "")).lower() != d["handle"]:
+        return _res("ignored", "")
+    seen = d.setdefault("seen", [])
+    if ev["id"] in seen:
+        return _res("ignored", "", duplicate=True)
+    _, inv = _my_invites()
+    x = next((i for i in inv if i["id"] == ev["id"]), None)
+    if not x:  # forged, expired or dismissed: the server is the only source of truth
+        return _res("ignored", "", stale=True)
+    seen.append(str(ev["id"])[:80])
+    del seen[:-SEEN_EVENTS]
+    _save_handle(d)
+    msg = f"{x['from']} invited you to a shared game ({_len_text(x.get('length'))})."
+    cur = current_room(chat)
+    if cur == x["room"]:
+        return _res("ignored", "", stale=True)
+    if cur:
+        msg += f" You're in room {cur} now, so type leave first, then join {x['room']}."
+    else:
+        msg += " Type join to play."
+    return _res("invited", msg, room=x["room"])
 
 
 # ---------- webhook events ----------
 
 EVENT_TYPES = {"your_turn", "one_minute_left", "turn_skipped", "game_over", "game_started", "player_joined",
-               "player_left"}
+               "player_left", "invited"}
 
 
 def _parse_event(raw: str) -> dict | None:
@@ -510,6 +720,8 @@ def event(chat: str, raw: str) -> dict:
     ev = _parse_event(raw)
     if not ev:
         return _res("ignored", "")
+    if ev["type"] == "invited":
+        return _invite_event(chat, ev)
     with membership(chat) as rec:
         if rec.get("room") != str(ev["room"]).upper():
             return _res("ignored", "")
@@ -556,7 +768,7 @@ def event(chat: str, raw: str) -> dict:
 
 
 SHARED_RULES = """Shared games
-1. new shared game: you get a room code. new shared game 5 (or any length from 3 to 10) sets the room's length; plain new shared game is random. Friends type join CODE to their own Nota (2 to 8 players).
+1. new shared game: you get a room code. new shared game 5 (or any length from 3 to 10) sets the room's length; plain new shared game is random. Invite friends with invite @handle (anyone in the room, before a round or between rounds), or send them the code: they type join CODE to their own Nota (2 to 8 players). Invited? Type join (or invites to see them all).
 2. The host types start (or start 5, any length from 3 to 10, for that length this round and later). Turns go in join order, host first. After a round ends, the host types start again.
 3. On your turn, type any real word up to the board's length for a clue A\u2013B (A = letters in common, B = of those, in the same slot). A word of the full length is your call and ends your turn. First right call wins (3 per letter + 10).
 4. Each turn is 5 minutes. Then a 1-minute warning, then the turn passes.

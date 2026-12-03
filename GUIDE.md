@@ -104,24 +104,45 @@ Each friend plays from their own Nota, and everyone sees the same board.
 
 `new shared game`
 
-You get a room code. Send it to your friends. The word length is random until you set one.
+You get a room code. Invite friends with `invite @handle`, or text them the code. The word length is random until you set one.
 
 You: `new shared game`  
-Nota: Shared game K7P3 is open. Friends type join K7P3 to their own Nota. Type start when everyone's in (2 to 8 players). You go first.
+Nota: Shared game K7P3 is open. Invite friends with invite @name, or send them the code: they type join K7P3 to their own Nota. Type start when everyone's in (2 to 8 players). You go first.
 
 `new shared game 5`
 
 Same, and the room's words will be 5 letters. Any length from 3 to 10 works.
 
 You: `new shared game 5`  
-Nota: Shared game K7P3 is open. Words will be 5 letters. Friends type join K7P3 to their own Nota. Type start when everyone's in (2 to 8 players). You go first.
+Nota: Shared game K7P3 is open. Words will be 5 letters. Invite friends with invite @name, or send them the code: they type join K7P3 to their own Nota. Type start when everyone's in (2 to 8 players). You go first.
+
+`invite @ben`
+
+Invite a friend by their X handle, with no code to pass around. Anyone in the room can invite, before the first round or between rounds; list up to 5 handles at once (`invite @ben @cy`). Their Nota tells them right away. If a friend hasn't turned on invites, Nota says so and gives you the code to send instead.
+
+You: `invite @ben @cy`  
+Nota: Invite sent to @ben. @cy hasn't set up Nota invites yet. Send them the code K7P3 instead.
+
+`join`
+
+Got an invite? Ben's Nota says "Ana invited you to a shared game (5 letters). Type join to play." Plain `join` accepts the newest invite.
+
+You: `join`  
+Nota: You joined shared game K7P3. Players: Ana, Ben. Waiting for Ana to type start.
 
 `join K7P3`
 
-Your friends type this to their own Nota (2 to 8 players).
+Joining with the code works too (2 to 8 players).
 
 You: `join K7P3`  
 Nota: You joined shared game K7P3. Players: Ana, Ben. Waiting for Ana to type start.
+
+`invites`
+
+See the invites waiting for you. Each one lasts 24 hours, or until its room closes.
+
+You: `invites`  
+Nota: Invites waiting: 1. Ana · room K7P3 · 5 letters · 23h left. Type join to play.
 
 `start`
 
@@ -156,7 +177,8 @@ Nota: You left shared game K7P3. Type new game to play solo, or new shared game.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
 - **Timer.** Each turn is 5 minutes. Then you get a "1 minute left" note, and after 6 minutes the turn is skipped and passes to the next player. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then.
-- **Ending a round.** First right call wins 3 points per letter + 10. `vote cancel` ends the round when more than half of the players vote. Nota waits, and the result message ends with an invite, for example: "Ana types start for another round (or start 5 for a 5-letter word). Friends can join with join K7P3." The host types `start` or `start 5`; the room keeps its own scores.
+- **Ending a round.** First right call wins 3 points per letter + 10. `vote cancel` ends the round when more than half of the players vote. Nota waits, and the result message ends with an invite, for example: "Ana types start for another round (or start 5 for a 5-letter word). Friends can join with join K7P3, or invite them with invite @name." The host types `start` or `start 5`; the room keeps its own scores.
+- **Invites.** To get invites, your Nota's owner tells Nota their X handle once and asks it to turn on invites. Invites go only to the Nota that registered that handle; a room can send up to 10 invites an hour.
 - **Typing `new game` in a room** just points you to `leave`; your solo game and scores are kept and come back after `leave`.
 - Rooms close after 24 hours with no moves; the room code stops working then. The server only keeps display names, the board and the room's scores.
 
@@ -180,6 +202,8 @@ By playing you agree to `TERMS.md`. © Nota, all rights reserved.
 4. **Rules are not protected by copyright**, only their wording and the code are. Game mechanics are hard to protect on their own. Your real moat is the name, the art, the polish, and shipping first. A patent is possible but rarely worth it for a word game.
 5. Before an app: replace or license the secret-word source (see `data/SOURCES.md`), and have a lawyer review the license, terms and a privacy policy that fits the App Store.
 
-**Shared-game server.** Runs on your Cloudflare account (free plan) as the Worker `nota-server`: `https://nota-server.openarmyqa.workers.dev`. Code in `server/` (see `server/README.md`). It stores display names, boards, room scores and each player's turn-alert webhook URL and key, and deletes a room after 24 hours idle. Free-plan ceilings: 100,000 Worker requests and 100,000 Durable Object requests a day (each move is 1 of each, each timer tick 1 DO request), which is thousands of games a day.
+**Shared-game server.** Runs on your Cloudflare account (free plan) as the Worker `nota-server`: `https://nota-server.openarmyqa.workers.dev`. Code in `server/` (see `server/README.md`). It stores display names, boards, room scores, each player's turn-alert webhook URL and key, and (for owners who opt in to invites) an X handle with its webhook and pending invites, and deletes a room after 24 hours idle. Free-plan ceilings: 100,000 Worker requests and 100,000 Durable Object requests a day (each move is 1 of each, each timer tick 1 DO request), which is thousands of games a day.
 
 **Turn alerts for your own Nota.** Create a routine in Nota with a webhook trigger (name "Nota turn alerts"), then paste its webhook URL and sender key into Nota's chat and ask it to turn on turn alerts. Friends who install Nota from your template do the same in their own copy.
+
+**Direct invites.** Tell your Nota your X handle and ask it to turn on invites (it runs `nota handle set @yourhandle`). From then on, friends in a shared room can type `invite @yourhandle`, and the same turn-alert routine wakes your Nota to tell you. Opt-in only: the first Nota to claim a handle keeps it, and only that Nota (it holds a private key) can change it, read its invites or release it (`nota handle clear`). The server doesn't check X itself, so claim yours before someone else does. The server stores the handle, a hash of the key, your webhook, and pending invites (up to 24 hours).

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   CODE_ALPHABET, checkWord, cleanKey, cleanName, clue, isCode, nextSeat, pickSecret, randomCode,
   uniqueName, validWebhookUrl, votesNeeded, winPoints, lengthBounds, lengthError, parseWordLength,
+  INVITES_PER_ROOM_HOUR, MAX_PENDING_INVITES, addInvite, inviteBudget, normalizeHandle, validOwnerKey,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -90,4 +91,44 @@ test("parseWordLength accepts a start/create length or returns the range error",
   assert.equal(bad.error, lengthError(3, 9));
   assert.match(bad.error!, /3 to 9/);
   assert.equal(parseWordLength(2, words).error, lengthError(3, 9));
+});
+
+test("normalizeHandle accepts X handles with or without @, nothing else", () => {
+  assert.equal(normalizeHandle("@Ben_42"), "ben_42");
+  assert.equal(normalizeHandle(" ana "), "ana");
+  assert.equal(normalizeHandle("@"), null);
+  assert.equal(normalizeHandle("a".repeat(16)), null);
+  assert.equal(normalizeHandle("ben.k"), null);
+  assert.equal(normalizeHandle("../x"), null);
+  assert.equal(normalizeHandle(7), null);
+});
+
+test("owner keys must be long url-safe strings", () => {
+  assert.equal(validOwnerKey("k".repeat(32)), "k".repeat(32));
+  assert.equal(validOwnerKey("short"), null);
+  assert.equal(validOwnerKey("k".repeat(31) + " "), null);
+  assert.equal(validOwnerKey(null), null);
+});
+
+test("invite budget: 10 per room per rolling hour", () => {
+  const now = 10_000_000;
+  const sent = Array.from({ length: INVITES_PER_ROOM_HOUR - 1 }, () => now - 60_000);
+  assert.equal(inviteBudget(sent, now, 1).ok, true);
+  assert.equal(inviteBudget(sent, now, 2).ok, false);
+  const old = sent.map(() => now - 3_700_000);
+  const b = inviteBudget(old, now, 5);
+  assert.equal(b.ok, true);
+  assert.equal(b.recent.length, 0);
+});
+
+test("addInvite drops expired, replaces the same room, caps the list", () => {
+  const mk = (room: string, at: number, exp = at + 1000) => ({ id: room + at, room, from: "Ana", length: 5, at, exp });
+  let list = addInvite([], mk("K7P3", 1), 2);
+  list = addInvite(list, mk("K7P3", 5), 6);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].at, 5);
+  list = addInvite([mk("AAAA", 1, 3)], mk("K7P3", 10), 10);
+  assert.deepEqual(list.map((x) => x.room), ["K7P3"]);
+  for (let i = 0; i < MAX_PENDING_INVITES + 5; i++) list = addInvite(list, mk("R" + String(i).padStart(3, "0"), 20 + i), 20 + i);
+  assert.equal(list.length, MAX_PENDING_INVITES);
 });

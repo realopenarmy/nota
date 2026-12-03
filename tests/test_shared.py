@@ -195,7 +195,7 @@ def test_event_game_over_uses_server_result(fake):
     r = shared.event("main", ev("game_over", word="FAKE", winner="Mallory"))
     assert "Ben called it: PLANT! +25" in r["message"] and "Mallory" not in r["message"]
     assert "Ana types start for another round (or start 5 for a 5-letter word)." in r["message"]
-    assert "Friends can join with join K7P3." in r["message"]
+    assert "Friends can join with join K7P3, or invite them with invite @name." in r["message"]
     assert r["renders"][0]["kind"] == "winner"
 
 
@@ -235,13 +235,13 @@ def test_over_text_invites_friends_and_mentions_start_n():
     msg = shared._over_text(st)
     assert msg == ("Vote passed (2 of 2). The word was STONE. "
                    "Ana types start for another round (or start 5 for a 5-letter word). "
-                   "Friends can join with join K7P3.")
+                   "Friends can join with join K7P3, or invite them with invite @name.")
     last = {"status": "won", "word": "PLANT", "winner": "Ben", "points": 25, "guesses": 7,
             "votes": 0, "players": 2, "round": 1, "endedAt": 1}
     st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
     msg = shared._over_text(st)
     assert msg.endswith("Ana types start for another round (or start 5 for a 5-letter word). "
-                        "Friends can join with join K7P3.")
+                        "Friends can join with join K7P3, or invite them with invite @name.")
 
 
 def test_start_n_is_sent_and_out_of_range_is_rejected(fake):
@@ -264,3 +264,142 @@ def test_start_n_is_sent_and_out_of_range_is_rejected(fake):
     assert r["status"] == "started"
     path, body = fake.calls[-1]
     assert path == "/rooms/K7P3/start" and "length" not in body
+
+
+# ---------- direct invites ----------
+
+def test_parse_invite_commands():
+    assert cli.parse("invite @ben") == ("invite", "@ben")
+    assert cli.parse("Invite @ben, @cy and @dee!") == ("invite", "@ben, @cy and @dee")
+    assert cli.invite_handles("@ben, @cy and @dee") == ["@ben", "@cy", "@dee"]
+    assert cli.parse("invite you all") is None  # chatter without @ stays quiet
+    assert cli.parse("join") == ("join_invite", None)
+    assert cli.parse("join game") == ("join_invite", None)
+    assert cli.parse("join K7P3") == ("shared_join", "K7P3")
+    assert cli.parse("invites") == ("invites", None)
+
+
+def claim_ok(body):
+    return (200, {"ok": True, "status": "claimed", "handle": "ben", "webhook": bool(body.get("webhook"))})
+
+
+def test_handle_set_keeps_a_private_key_and_reclaims_with_it(fake, capsys):
+    fake.replies["claim"] = claim_ok
+    r = shared.set_handle("@Ben")
+    assert r["status"] == "ok" and r["handle"] == "@ben"
+    path, body = fake.calls[-1]
+    assert path == "/handles/ben/claim" and len(body["owner_key"]) >= 32
+    f = shared.handle_file()
+    assert stat.S_IMODE(os.stat(f).st_mode) == 0o600
+    key = body["owner_key"]
+    shared.set_webhook(None, "https://example.com/hook", "k" * 20)
+    path, body = fake.calls[-1]
+    assert path == "/handles/ben/claim" and body["owner_key"] == key and body["webhook"] == "https://example.com/hook"
+    cli.main(["handle", "show"])
+    out = capsys.readouterr().out
+    assert '"@ben"' in out and key not in out
+
+
+def test_handle_taken_is_reported_and_not_saved(fake):
+    fake.replies["claim"] = (409, {"ok": False, "status": "taken", "message": "@ben is already claimed by another Nota."})
+    r = shared.set_handle("ben")
+    assert r["status"] == "taken" and "already claimed" in r["message"]
+    assert shared.load_handle() is None
+    assert shared.set_handle("not a handle!")["status"] == "rejected"
+
+
+def test_invite_outside_a_room_needs_a_room(fake):
+    r = say("invite @ben")
+    assert r["status"] == "rejected" and "new shared game" in r["message"]
+    assert fake.calls == []
+
+
+def test_invite_sent_and_not_set_up_messages(fake):
+    join_room(fake)
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "ben", "status": "sent"}, {"handle": "cy", "status": "not_set_up"}],
+                                    "state": state(status="lobby", turn=None)})
+    r = say("invite @ben @cy")
+    assert fake.calls[-1] == ("/rooms/K7P3/invite", {"token": "t" * 48, "handles": ["@ben", "@cy"]})
+    assert r["status"] == "invited"
+    assert r["message"] == "Invite sent to @ben. @cy hasn't set up Nota invites yet. Send them the code K7P3 instead."
+
+
+def test_invite_during_a_round_and_rate_limit(fake):
+    join_room(fake)
+    fake.replies["invite"] = (200, {"ok": True, "status": "game_active", "state": state()})
+    r = say("invite @ben")
+    assert r["status"] == "rejected" and "join K7P3" in r["message"]
+    fake.replies["invite"] = (429, {"ok": False, "status": "invite_limit", "message": "That's a lot of invites for one room."})
+    r = say("invite @ben")
+    assert r["status"] in ("rejected", "rate_limited") and "a lot of invites" in r["message"]
+
+
+def inv(room="K7P3", frm="Ana", length=5, id_="inv-K7P3-abc"):
+    return {"id": id_, "room": room, "from": frm, "length": length, "at": 0, "exp": 9e15}
+
+
+def with_handle(fake, invites):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@ben")
+    fake.replies["invites"] = (200, {"ok": True, "status": "invites", "handle": "ben", "invites": invites})
+
+
+def test_invited_event_is_checked_against_the_server(fake):
+    with_handle(fake, [inv()])
+    body = {"context": "x", "nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
+    r = shared.event("main", json.dumps(body))
+    assert r["status"] == "invited"
+    assert r["message"] == "Ana invited you to a shared game (5 letters). Type join to play."
+    assert shared.event("main", json.dumps(body))["status"] == "ignored"  # same id twice
+    forged = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv(id_="inv-ZZZZ-1", room="ZZZZ", frm="Mallory")}}
+    assert shared.event("main", json.dumps(forged))["status"] == "ignored"
+    other = {"nota_event": {"v": 1, "type": "invited", "handle": "someone", **inv(id_="inv-K7P3-2")}}
+    assert shared.event("main", json.dumps(other))["status"] == "ignored"
+
+
+def test_invited_event_without_a_handle_is_ignored(fake):
+    body = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
+    assert shared.event("main", json.dumps(body))["status"] == "ignored"
+
+
+def test_plain_join_takes_the_newest_invite(fake):
+    with_handle(fake, [inv(room="NEWR", id_="inv-NEWR-1"), inv(room="OLDR", id_="inv-OLDR-1")])
+    fake.replies["join"] = (201, {"ok": True, "status": "joined", "code": "NEWR", "token": "u" * 48,
+                                  "state": state(code="NEWR", status="lobby", turn=None, you="Ben")})
+    r = say("join", player="Ben")
+    assert r["status"] == "shared_joined" and "NEWR" in r["message"]
+    paths = [c[0] for c in fake.calls]
+    assert "/rooms/NEWR/join" in paths and "/rooms/OLDR/join" not in paths
+    assert paths[-1] == "/handles/ben/dismiss"
+    assert shared.current_room("main") == "NEWR"
+
+
+def test_plain_join_skips_closed_rooms(fake):
+    with_handle(fake, [inv(room="GONE", id_="inv-GONE-1"), inv(room="OPEN", id_="inv-OPEN-1")])
+    def join_reply(body, _n=[0]):
+        _n[0] += 1
+        if _n[0] == 1:
+            return (404, {"ok": False, "status": "no_room", "message": "gone"})
+        return (201, {"ok": True, "status": "joined", "code": "OPEN", "token": "u" * 48,
+                      "state": state(code="OPEN", status="lobby", turn=None, you="Ben")})
+    fake.replies["join"] = join_reply
+    r = say("join", player="Ben")
+    assert r["status"] == "shared_joined" and "OPEN" in r["message"]
+
+
+def test_plain_join_without_invites(fake):
+    r = say("join")
+    assert r["status"] == "no_invites" and "join CODE" in r["message"]
+    cli.run("new", "main", "Ana", secret="JOIN")
+    r = say("join")
+    assert r["status"] == "won" and r["word"] == "JOIN"  # mid solo game it's still a guess
+
+
+def test_invites_lists_pending(fake):
+    assert "aren't turned on" in say("invites")["message"]
+    with_handle(fake, [inv(), inv(room="ABCD", frm="Cy", length=None, id_="inv-ABCD-1")])
+    r = say("invites")
+    assert r["status"] == "invites"
+    assert "1. Ana \u00b7 room K7P3 \u00b7 5 letters" in r["message"]
+    assert "2. Cy \u00b7 room ABCD \u00b7 random length" in r["message"]

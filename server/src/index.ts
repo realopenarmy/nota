@@ -1,10 +1,10 @@
 // Nota shared-game server: a tiny JSON API in front of one Durable Object per room.
-import { CODE_LEN, cleanName, isCode, normalizeCode, randomCode } from "./logic";
+import { CODE_LEN, cleanName, isCode, normalizeCode, normalizeHandle, randomCode } from "./logic";
 import { Room, type Env, type Reply } from "./room";
 
 export { Room };
 
-const VERSION = "2026-12-03.3";
+const VERSION = "2026-12-03.4";
 const MAX_BODY = 4096;
 
 function json(body: unknown, status = 200): Response {
@@ -58,12 +58,28 @@ export default {
     if (req.method === "GET" && (parts.length === 0 || parts[0] === "health")) {
       return json({ ok: true, name: "nota-server", version: VERSION });
     }
-    if (req.method !== "POST" || parts[0] !== "rooms") {
+    if (req.method !== "POST" || (parts[0] !== "rooms" && parts[0] !== "handles")) {
       return json({ ok: false, status: "not_found", message: "Not found." }, 404);
     }
     const body = await readBody(req);
     if (!body) return json({ ok: false, status: "bad_request", message: "Send a small JSON object." }, 400);
     const test = isTest(req, env);
+
+    // POST /handles/<handle>/{claim,release,invites,dismiss}: a Nota's own handle record (owner key required)
+    if (parts[0] === "handles") {
+      const handle = normalizeHandle(parts[1] ?? "");
+      if (!handle || parts.length !== 3) return json({ ok: false, status: "bad_handle", message: "X handles are 1 to 15 letters, digits or _." }, 400);
+      const hs = env.ROOMS.getByName(`@${handle}`) as unknown as Room;
+      switch (parts[2]) {
+        case "claim":
+          if (!test && (await limited(env, req, "handle"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);
+          return reply(await hs.handleClaim(handle, body.owner_key, body.webhook, body.key));
+        case "release": return reply(await hs.handleRelease(body.owner_key));
+        case "invites": return reply(await hs.handleInvites(body.owner_key));
+        case "dismiss": return reply(await hs.handleDismiss(body.owner_key, body.room));
+      }
+      return json({ ok: false, status: "not_found", message: "Not found." }, 404);
+    }
 
     // POST /rooms  -> new room, caller is host
     if (parts.length === 1) {
@@ -104,6 +120,7 @@ export default {
       case "vote": return reply(await stub.vote(body.token));
       case "leave": return reply(await stub.leave(body.token));
       case "webhook": return reply(await stub.setHook(body.token, body.webhook, body.key));
+      case "invite": return reply(await stub.invite(body.token, body.handles));
       case "_destroy":
         if (!test) break;
         return reply(await stub.testDestroy());

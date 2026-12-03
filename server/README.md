@@ -15,11 +15,20 @@ about 350 KB gzipped, the free limit is 3 MB) and checked with a substring searc
 | `/rooms` | `name`, `webhook?`, `key?` | `code`, `token`, `state` (caller is host) |
 | `/rooms/{code}/join` | `name`, `webhook?`, `key?` | `token`, `state` (name made unique: "Ana 2") |
 | `/rooms/{code}/state` | `token` | `state` |
-| `/rooms/{code}/start` | `token` | host only, 2 to 8 players |
 | `/rooms/{code}/guess` | `token`, `word` | `probed`, `wrong_call` (turn passes), `won`, `repeat`, `rejected`, `not_your_turn`, `no_game` |
 | `/rooms/{code}/vote` | `token` | `vote_recorded` or `cancelled` (more than half of the players) |
 | `/rooms/{code}/leave` | `token` | `left` (room deleted when the last player leaves) |
 | `/rooms/{code}/webhook` | `token`, `webhook?`, `key?` | update or clear this player's alert target |
+| `/rooms/{code}/start` | `token`, `length?` | host only, 2 to 8 players; `length` (3 to 10) sets this and later rounds |
+| `/rooms/{code}/invite` | `token`, `handles` (up to 5) | any player, lobby or between rounds; `results`: each handle `sent` or `not_set_up`; `game_active`, `full`, 429 `invite_limit` (10 per room per hour) |
+| `/handles/{handle}/claim` | `owner_key`, `webhook?`, `key?` | `claimed` / `updated`; 409 `taken` if another key holds it |
+| `/handles/{handle}/invites` | `owner_key` | pending invites, newest first (`id`, `room`, `from`, `length`, `at`, `exp`) |
+| `/handles/{handle}/dismiss` | `owner_key`, `room` | drop the invite to that room |
+| `/handles/{handle}/release` | `owner_key` | delete the handle record |
+
+Handle records live in the same Durable Object class as rooms, in objects named `@handle` (room codes can't
+contain `@`). The owner key is a random string the Nota keeps; the server stores its SHA-256. A wrong key and an
+unclaimed handle get the same 401 `bad_key`. A handle accepts at most 20 invites an hour; an invite lasts 24 hours.
 
 `state` is the player's view: code, status (`lobby`, `active`, `over`), round, host, players (name, colour,
 host, turn, points, wins), length, rows, turn (player, deadline, skip_at, nudged), votes, last (the word, only once
@@ -33,7 +42,8 @@ Webhook events (POST to the player's own URL, `Authorization: Bearer <key>` when
 `Idempotency-Key: <event id>`, 5 s timeout, one retry):
 `{"context": "Nota shared game K7P3: your turn. ...", "nota_event": {"v": 1, "id", "type", "room", "round", "player", "at", ...}}`
 with `type` one of `your_turn` (+`deadline`, `skip_at`, `after_skip`), `one_minute_left`, `turn_skipped` (+`next`),
-`game_over` (+`status`, `winner`, `word`, `points`), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`).
+`game_over` (+`status`, `winner`, `word`, `points`), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`),
+and `invited` (to a handle's webhook: `id`, `room`, `from`, `length`, `handle`, `exp`; the Nota re-checks it with its key).
 A player's own action never wakes their own Nota.
 
 ## Develop, test, deploy

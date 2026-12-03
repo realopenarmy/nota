@@ -157,3 +157,36 @@ export function cleanKey(raw: unknown): string | null {
   if (!/^[\x21-\x7e]{8,400}$/.test(s)) return null;
   return s;
 }
+
+// ---------- handles and invites ----------
+
+export const INVITES_PER_ROOM_HOUR = 10;
+export const INVITE_TTL_MS = 24 * 3600_000;
+export const MAX_HANDLES_PER_INVITE = 5;
+export const MAX_PENDING_INVITES = 20;
+
+/** An X handle without the @, lowercased; null if it can't be one (1-15 letters, digits, _). */
+export function normalizeHandle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const h = raw.trim().replace(/^@/, "").toLowerCase();
+  return /^[a-z0-9_]{1,15}$/.test(h) ? h : null;
+}
+
+/** The owner key a Nota proves its handle claim with: 32-128 url-safe characters. */
+export function validOwnerKey(raw: unknown): string | null {
+  return typeof raw === "string" && /^[A-Za-z0-9_-]{32,128}$/.test(raw) ? raw : null;
+}
+
+/** Invites sent in the last hour, and whether `n` more fit under the per-room limit. */
+export function inviteBudget(sent: number[], now: number, n: number): { recent: number[]; ok: boolean } {
+  const recent = sent.filter((t) => now - t < 3600_000);
+  return { recent, ok: recent.length + n <= INVITES_PER_ROOM_HOUR };
+}
+
+export interface Invite { id: string; room: string; from: string; length: number | null; at: number; exp: number }
+
+/** Drop expired invites, replace any older invite to the same room, keep the newest few. */
+export function addInvite(list: Invite[], inv: Invite, now: number): Invite[] {
+  const kept = list.filter((x) => x.exp > now && x.room !== inv.room);
+  return [...kept, inv].slice(-MAX_PENDING_INVITES);
+}

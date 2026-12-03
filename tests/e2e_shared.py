@@ -129,12 +129,76 @@ def raw(server: str, path: str, body: dict, key: str | None = None) -> tuple[int
         return e.code, json.loads(e.read() or b"{}")
 
 
+def invite_checks(server: str, key: str, hooks: "Hooks", ana: "Player", ben: "Player", dee: "Player",
+                  run_id: str, rooms: list[str]) -> None:
+    """Direct invites: Ben registers a handle, Ana invites it, Ben's webhook wakes, Ben types join."""
+    bh, nobody = f"e2e{run_id}b", f"e2e{run_id}n"
+    r = ben.nota("handle", "set", f"@{bh}")
+    check("Ben registers his handle", r["status"] == "ok" and r["handle"] == f"@{bh}", str(r))
+    r = dee.nota("handle", "set", bh)
+    check("another Nota can't take a claimed handle", r["status"] == "taken", str(r))
+    r = ben.nota("handle", "set", f"@{bh}")
+    check("Ben can re-claim his own handle (same key)", r["status"] == "ok", str(r))
+    r = ana.say("new shared game 5")
+    code = r.get("room")
+    rooms.append(code)
+    check("Ana opens a 5-letter room; reply mentions invite @name", r["status"] == "shared_created" and "invite @name" in r["message"], str(r))
+    r = ana.say(f"invite @{bh} @{nobody}")
+    check("invite reply: sent + not set up with the code",
+          r["status"] == "invited" and f"Invite sent to @{bh}." in r["message"]
+          and f"@{nobody} hasn't set up Nota invites yet. Send them the code {code} instead." in r["message"], str(r))
+    got = hooks.wait("Ben", "invited")
+    check("Ben's webhook gets the invite event", len(got) == 1 and got[0]["room"] == code, str(got))
+    if got:
+        check("invite webhook carries Ben's Bearer key", got[0]["auth"] == "Bearer test-key-ben-123", str(got[0]["auth"]))
+        r = ben.event(got[0]["body"])
+        check("Ben's Nota says who invited him", r["status"] == "invited"
+              and r["message"] == "Ana invited you to a shared game (5 letters). Type join to play.", str(r))
+        r = ben.event(got[0]["body"])
+        check("same invite event twice -> ignored", r["status"] == "ignored", str(r))
+    forged = {"nota_event": {"v": 1, "type": "invited", "id": "inv-ZZZZ-forged", "room": "ZZZZ", "from": "Mallory", "handle": bh}}
+    r = ben.event(forged)
+    check("forged invite event -> ignored", r["status"] == "ignored", str(r))
+    r = ben.say("invites")
+    check("invites lists Ana's room", r["status"] == "invites" and code in r["message"] and "Ana" in r["message"], str(r))
+    c1, b1 = raw(server, f"/handles/{bh}/invites", {"owner_key": "x" * 40})
+    c2, b2 = raw(server, f"/handles/{nobody}/invites", {"owner_key": "x" * 40})
+    check("wrong key and unclaimed handle look the same (401)", c1 == c2 == 401 and b1 == b2, f"{c1} {b1} / {c2} {b2}")
+    r = ben.say("join")
+    check("plain join accepts the newest invite", r["status"] == "shared_joined" and code in r["message"], str(r))
+    check("Ana gets player_joined", bool(hooks.wait("Ana", "player_joined")), "")
+    r = ben.say("invites")
+    check("the accepted invite is gone", "No invites waiting" in r["message"], str(r))
+    r = ana.say("start")
+    check("round starts with Ana and Ben", r["status"] == "started", str(r))
+    r = ana.say(f"invite @{nobody}")
+    check("no invites during a round (code offered instead)", r["status"] == "rejected" and f"join {code}" in r["message"], str(r))
+    r = ana.say("vote cancel")
+    r = ben.say("vote cancel")
+    check("round cancelled", r["status"] == "cancelled", str(r))
+    r = ben.say(f"invite @{nobody}")
+    check("any player can invite between rounds", r["status"] == "invited", str(r))
+    replies = [ana.say(f"invite @{nobody}") for _ in range(8)]
+    statuses = [x["status"] for x in replies]
+    check("10 invites per room per hour, then a limit message",
+          statuses[:7] == ["invited"] * 7 and statuses[7] == "rate_limited" and "a lot of invites" in replies[7]["message"]
+          and code in replies[7]["message"], str(replies[7]))
+    r = ben.nota("handle", "clear")
+    check("Ben releases his handle", r["status"] == "ok" and r["handle"] is None, str(r))
+    r = dee.nota("handle", "set", bh)
+    check("a released handle can be claimed again", r["status"] == "ok", str(r))
+    dee.nota("handle", "clear")
+    for p in (ana, ben):
+        p.say("leave")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", required=True)
     ap.add_argument("--local", action="store_true")
     ap.add_argument("--capture")
     ap.add_argument("--read-key")
+    ap.add_argument("--only", choices=("invites",), help="run just one section")
     args = ap.parse_args()
     key = os.environ["NOTA_TEST_KEY"]
     server = args.server.rstrip("/")
@@ -149,6 +213,18 @@ def main() -> int:
     for p in (ana, ben, cy):
         r = p.nota("webhook", "set", "--url", hooks.url(p.name), "--key", f"Bearer test-key-{p.name.lower()}-123")
         check(f"webhook saved for {p.name}", r["status"] == "ok" and r["key"])
+
+    if args.only == "invites":
+        inv_env = dict(test_env, NOTA_TEST_TIMERS="300,60,3600")
+        a2, b2, d2 = (Player(n, tmp / "inv", server, inv_env) for n in ("Ana", "Ben", "Dee"))
+        for p in (a2, b2):
+            p.nota("webhook", "set", "--url", hooks.url(p.name), "--key", f"Bearer test-key-{p.name.lower()}-123")
+        invite_checks(server, key, hooks, a2, b2, d2, run_id, rooms)
+        for rc in rooms:
+            raw(server, f"/rooms/{rc}/_destroy", {}, key)
+        fails = [n for n, ok, _ in RESULTS if not ok]
+        print(f"\n{len(RESULTS) - len(fails)}/{len(RESULTS)} checks passed" + (f"; failed: {fails}" if fails else ""))
+        return 1 if fails else 0
 
     # --- room, joins, lobby ---
     r = ana.say("new shared game")

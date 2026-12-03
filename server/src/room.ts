@@ -1,8 +1,12 @@
 // One Durable Object per room. Holds the secret word, the turn order, timers (alarm) and webhooks.
+// The same class also backs handle records: the object named "@<handle>" stores which Nota claimed an
+// X handle (a hash of its owner key), that Nota's webhook, and its pending invites. Those objects never
+// hold a room and never set an alarm; room codes can't start with "@", so the two never meet.
 import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
   parseWordLength, uniqueName, validWebhookUrl, votesNeeded, winPoints,
+  INVITE_TTL_MS, MAX_HANDLES_PER_INVITE, addInvite, inviteBudget, normalizeHandle, validOwnerKey, type Invite,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -39,7 +43,13 @@ interface RoomState {
   scores: Record<string, { points: number; wins: number }>; cfg: typeof DEFAULTS;
   recent: string[]; forced: string[]; seq: number;
   wordLength: number | null;
+  invitesSent?: number[];
 }
+interface HandleRec {
+  handle: string; keyHash: string; hook: Hook | null; invites: Invite[]; inbound: number[];
+  claimedAt: number; updatedAt: number;
+}
+const HANDLE_INBOUND_PER_HOUR = 20;
 export interface Reply { http: number; body: Record<string, unknown> }
 interface Outgoing { to: Player; event: Record<string, unknown> }
 
@@ -186,26 +196,28 @@ export class Room extends DurableObject<Env> {
     game_started: "The game has started",
     player_joined: "A player joined",
     player_left: "A player left",
+    invited: "You were invited to a shared game",
   };
 
-  private async deliver(out: Outgoing[]): Promise<void> {
-    await Promise.all(out.filter((o) => o.to.hook).map(async ({ to, event }) => {
-      const hook = to.hook!;
-      const body = JSON.stringify({
-        context: `Nota shared game ${event.room}: ${Room.CONTEXT[event.type as string] ?? event.type}. Pass this whole JSON body to nota event.`,
-        nota_event: event,
-      });
-      const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": String(event.id), "user-agent": "nota-server" };
-      if (hook.key) headers.authorization = `Bearer ${hook.key}`;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
-          if (res.status < 500) return;
-        } catch {
-          // network error or timeout: one retry
-        }
+  private static async post(hook: Hook, event: Record<string, unknown>): Promise<void> {
+    const body = JSON.stringify({
+      context: `Nota shared game ${event.room}: ${Room.CONTEXT[event.type as string] ?? event.type}. Pass this whole JSON body to nota event.`,
+      nota_event: event,
+    });
+    const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": String(event.id), "user-agent": "nota-server" };
+    if (hook.key) headers.authorization = `Bearer ${hook.key}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
+        if (res.status < 500) return;
+      } catch {
+        // network error or timeout: one retry
       }
-    }));
+    }
+  }
+
+  private async deliver(out: Outgoing[]): Promise<void> {
+    await Promise.all(out.filter((o) => o.to.hook).map(({ to, event }) => Room.post(to.hook!, event)));
   }
 
   private send(out: Outgoing[]): void {
@@ -440,6 +452,104 @@ export class Room extends DurableObject<Env> {
     await this.save();
     this.send(out);
     return { http: 200, body: { ok: true, status: "left", room_closed: false } };
+  }
+
+  // Any player can invite, in the lobby or between rounds. Each handle gets "sent", "not_set_up" or
+  // "bad_handle"; only the inviter sees that, and the invitee's Nota only learns of rooms it was invited to.
+  async invite(token: unknown, handles: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    if (r.status === "active") return this.ok(me, "game_active");
+    if (r.players.length >= MAX_PLAYERS) return err(409, "full", `Room ${r.code} is full (${MAX_PLAYERS} players).`);
+    const raw = Array.isArray(handles) ? handles.slice(0, MAX_HANDLES_PER_INVITE) : [];
+    const list = [...new Set(raw.map(normalizeHandle).filter((h): h is string => !!h))];
+    const bad = raw.filter((h) => !normalizeHandle(h)).map((h) => String(h).slice(0, 20));
+    if (!list.length) return { http: 400, body: { ok: false, status: "bad_handle", message: "Invite friends by their X handle, like invite @ben.", bad } };
+    const now = Date.now();
+    const budget = inviteBudget(r.invitesSent ?? [], now, list.length);
+    if (!budget.ok) return { http: 429, body: { ok: false, status: "invite_limit", message: `That's a lot of invites for one room. Send the code ${r.code} instead, or try again in an hour.`, state: this.view(me) } };
+    r.invitesSent = [...budget.recent, ...list.map(() => now)];
+    await this.save();
+    const results: { handle: string; status: string }[] = [];
+    const hooks: { hook: Hook; event: Record<string, unknown> }[] = [];
+    for (const h of list) {
+      const inv: Invite = { id: `inv-${r.code}-${randHex(5)}`, room: r.code, from: me.name, length: r.wordLength, at: now, exp: now + INVITE_TTL_MS };
+      const res = await (this.env.ROOMS.getByName(`@${h}`) as unknown as Room).handleAddInvite(inv);
+      results.push({ handle: h, status: res.registered ? "sent" : "not_set_up" });
+      if (res.hook) hooks.push({ hook: res.hook, event: { v: 1, type: "invited", handle: h, ...inv } });
+    }
+    if (hooks.length) this.ctx.waitUntil(Promise.all(hooks.map((x) => Room.post(x.hook, x.event))));
+    return this.ok(me, "invited", { results, bad });
+  }
+
+  // ---------- handle records (objects named "@<handle>") ----------
+
+  private async hrec(): Promise<HandleRec | null> {
+    return (await this.ctx.storage.get<HandleRec>("handle")) ?? null;
+  }
+
+  private async hauth(key: unknown): Promise<HandleRec | Reply> {
+    const k = validOwnerKey(key);
+    const rec = await this.hrec();
+    // same answer for "no such handle" and "wrong key": a key holder learns nothing about others
+    if (!k || !rec || rec.keyHash !== (await sha256(k))) return err(401, "bad_key", "This Nota doesn't hold that handle.");
+    return rec;
+  }
+
+  /** First claim wins; a re-claim (to change the webhook) needs the same owner key. */
+  async handleClaim(handle: string, key: unknown, hookUrl: unknown, hookKey: unknown): Promise<Reply> {
+    const k = validOwnerKey(key);
+    if (!k) return err(400, "bad_key", "Missing owner key.");
+    const hook = hookFrom(hookUrl, hookKey, this.env.ALLOW_HTTP_HOOKS === "1");
+    if (hook === "bad") return err(400, "bad_webhook", "The webhook must be an https URL (and the key plain text).");
+    const now = Date.now();
+    const h = await sha256(k);
+    const rec = await this.hrec();
+    if (rec && rec.keyHash !== h) return err(409, "taken", `@${handle} is already claimed by another Nota.`);
+    const next: HandleRec = rec
+      ? { ...rec, hook, updatedAt: now }
+      : { handle, keyHash: h, hook, invites: [], inbound: [], claimedAt: now, updatedAt: now };
+    await this.ctx.storage.put("handle", next);
+    return { http: 200, body: { ok: true, status: rec ? "updated" : "claimed", handle, webhook: !!hook } };
+  }
+
+  async handleRelease(key: unknown): Promise<Reply> {
+    const rec = await this.hauth(key);
+    if ("http" in rec) return rec;
+    await this.ctx.storage.deleteAll();
+    return { http: 200, body: { ok: true, status: "released", handle: rec.handle } };
+  }
+
+  async handleInvites(key: unknown): Promise<Reply> {
+    const rec = await this.hauth(key);
+    if ("http" in rec) return rec;
+    const now = Date.now();
+    const invites = rec.invites.filter((x) => x.exp > now);
+    if (invites.length !== rec.invites.length) await this.ctx.storage.put("handle", { ...rec, invites });
+    return { http: 200, body: { ok: true, status: "invites", handle: rec.handle, invites: [...invites].reverse(), now } };
+  }
+
+  async handleDismiss(key: unknown, room: unknown): Promise<Reply> {
+    const rec = await this.hauth(key);
+    if ("http" in rec) return rec;
+    const invites = rec.invites.filter((x) => x.room !== String(room ?? "").toUpperCase());
+    await this.ctx.storage.put("handle", { ...rec, invites });
+    return { http: 200, body: { ok: true, status: "dismissed", left: invites.length } };
+  }
+
+  /** Called by a room. Stores the invite if the handle is claimed; returns the hook to wake (if any). */
+  async handleAddInvite(inv: Invite): Promise<{ registered: boolean; hook: Hook | null }> {
+    const rec = await this.hrec();
+    if (!rec) return { registered: false, hook: null };
+    const now = Date.now();
+    const inbound = rec.inbound.filter((t) => now - t < 3600_000);
+    const flood = inbound.length >= HANDLE_INBOUND_PER_HOUR;
+    if (!flood) {
+      inbound.push(now);
+      await this.ctx.storage.put("handle", { ...rec, inbound, invites: addInvite(rec.invites, inv, now) });
+    }
+    return { registered: true, hook: flood ? null : rec.hook };
   }
 
   async testDestroy(): Promise<Reply> {

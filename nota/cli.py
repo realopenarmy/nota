@@ -19,7 +19,10 @@ from .store import chat_key, locked_chat
 COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
 SAY_PATTERNS = [
     (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "shared_new"),
+    (re.compile(r"^\s*join(?:\s+(?:game|room|invite))?\s*[.!]*\s*$", re.I), "join_invite"),
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
+    (re.compile(r"^\s*invite\s+(@\w{1,15}(?:(?:\s*,\s*|\s+and\s+|\s+)@\w{1,15}){0,4})\s*[.!]*\s*$", re.I), "invite"),
+    (re.compile(r"^\s*(?:invites|my\s+invites)\s*[?.!]*\s*$", re.I), "invites"),
     (re.compile(r"^\s*start(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "start"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
@@ -44,7 +47,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
     for rx, cmd in SAY_PATTERNS:
         m = rx.match(text)
         if m:
-            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new", "start") else None
+            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new", "start", "invite") else None
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
@@ -77,6 +80,10 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return shared.join(chat, player, word or "")
     if cmd == "start":
         return shared.start(chat, length=word)
+    if cmd == "invite":
+        return shared.invite(chat, invite_handles(word))
+    if cmd == "invites":
+        return shared.invites(chat)
     if cmd == "leave":
         return shared.leave(chat)
     if cmd == "new":
@@ -99,6 +106,16 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
     raise SystemExit(f"unknown command {cmd}")
 
 
+def invite_handles(text: str | None) -> list[str]:
+    """'@ben, @cy and dee' -> ['@ben', '@cy', 'dee'] (the server checks each one)."""
+    return [h for h in re.split(r"\s*,\s*|\s+and\s+|\s+", (text or "").strip()) if h][:5]
+
+
+def _solo_active(chat: str) -> bool:
+    with locked_chat(chat) as st:
+        return bool(game.active_game(st))
+
+
 def finish(res: dict, chat: str, cmd: str) -> dict:
     key = chat_key(chat)
     specs = res.get("renders", [])
@@ -117,6 +134,35 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
 def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: float | None = None,
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
     in_room = shared.current_room(chat) is not None
+    if cmd == "join_invite":
+        if in_room:
+            cmd, word = "bare", "JOIN"  # in a room, a lone "join" is just a word, as before
+        else:
+            prior = shared.seen_get(chat, msg_id) if msg_id else None
+            if prior is not None:
+                return finish(dict(prior, duplicate=True), chat, cmd)
+            if not player:
+                raise SystemExit("--player is required")
+            try:
+                res = shared.join_invite(chat, player)
+            except shared.ServerError:
+                res = {"status": "error", "renders": [],
+                       "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
+            if res["status"] == "no_invites" and _solo_active(chat):
+                cmd, word = "bare", "JOIN"  # no invite waiting: mid solo game it's a guess, as before
+            else:
+                if msg_id and res.get("status") != "error":
+                    shared.seen_put(chat, msg_id, res)
+                return finish(res, chat, cmd)
+    if cmd == "invites" and not in_room:
+        try:
+            res = shared.invites(chat)
+        except shared.ServerError:
+            res = {"status": "error", "renders": [],
+                   "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
+        return finish(res, chat, cmd)
+    if cmd == "invite" and not in_room:
+        return finish(shared.invite(chat, []), chat, cmd)
     if cmd in SHARED_ONLY and not in_room:
         cmd, word = "bare", COMMAND_WORDS[cmd]  # plain word in solo play, exactly as before
     if in_room or cmd in ("shared_new", "shared_join"):
@@ -220,6 +266,9 @@ def main(argv=None) -> int:
     sp.add_argument("action", choices=("set", "show", "clear"))
     sp.add_argument("--url")
     sp.add_argument("--key", help="the routine's sender key; a leading 'Bearer ' is fine")
+    sp = sub.add_parser("handle", help="register this Nota's owner X handle for direct invites (owner only)")
+    sp.add_argument("action", choices=("set", "show", "clear"))
+    sp.add_argument("handle", nargs="?")
     sp = sub.add_parser("server", help="show the shared-game server URL")
     sub.add_parser("version")
     sub.add_parser("warm", help="pre-draw paper backgrounds (install.sh does this)")
@@ -257,6 +306,18 @@ def main(argv=None) -> int:
             h = shared.load_webhook()
             out = {"status": "ok", "webhook": bool(h), "url_host": (h["url"].split("/")[2] if h else None),
                    "key": bool(h and h.get("key"))}
+    elif a.cmd == "handle":
+        try:
+            if a.action == "set":
+                if not a.handle:
+                    raise SystemExit("usage: nota handle set @handle")
+                out = shared.set_handle(a.handle)
+            elif a.action == "clear":
+                out = shared.clear_handle()
+            else:
+                out = shared.show_handle()
+        except shared.ServerError:
+            out = {"status": "error", "message": "Couldn't reach the Nota server, try again in a moment."}
     elif a.cmd == "server":
         out = {"status": "ok", "server": shared.server_url()}
     elif a.cmd == "say":

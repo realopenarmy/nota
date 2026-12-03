@@ -2,6 +2,15 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.4
+
+You can invite friends to a shared game by their X handle: type invite @ben in your room, and they type join.
+
+- **invite @handle.** In a shared room, anyone can type `invite @ben` (up to 5 handles, before the first round or between rounds). If Ben's Nota has turned on invites, it tells him right away: "Ana invited you to a shared game (5 letters). Type join to play." If not, Nota says "@ben hasn't set up Nota invites yet. Send them the code K7P3 instead." Up to 10 invites per room per hour; invites last 24 hours or until the room closes.
+- **join and invites.** Plain `join` accepts the newest invite (with none waiting, it is still a guess in a solo game); `join K7P3` works as before. `invites` lists the ones waiting.
+- **Turn on invites (owner).** Give Nota your X handle and ask it to turn on invites (`nota handle set @you`). It's opt-in; the first Nota to claim a handle keeps it, and only that Nota can change it, read its invites or release it (`nota handle clear`). Invite wakes use the same "Nota turn alerts" routine.
+- Room messages now mention `invite @name` next to the code.
+
 ## 2026-12-03.3
 
 After a shared round, friends can join with the room code, and the host can pick the next word's length with start 5.
