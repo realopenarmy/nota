@@ -1,12 +1,12 @@
 # How to play Nota
 
-Nota hides a real English word. The board shows one slot per letter, so you always know how long it is. Everyone in the chat plays the same word. First right call wins.
+Nota hides a real English word. The board is one wide picture with one empty slot per letter, so you always know how long the word is. Everyone in the chat plays the same word. First right call wins.
 
 ## How to play
 
 Just type a word. That's it.
 
-    new game        start a game (only when none is going). new game 5 picks a 5-letter word; 3 to 10 are allowed. Plain new game is a random length.
+    new game        start a game (only when none is going). new game 5 picks a 5-letter word; any length from 3 to 10 is allowed. Plain new game is a random length. A number outside 3 to 10 gets a short note naming the range.
     <any word>      type a real word, no keyword needed. Shorter than the board is fine. Free, unlimited.
     vote cancel     vote to give up on this word
     board           show the board again
@@ -16,6 +16,14 @@ Just type a word. That's it.
 A word that is **shorter** than the board gets a clue. A word with **exactly** the board's length is a **call**: if it's the secret you win, if not you just get a clue. Wrong calls cost nothing.
 
 If you type something that isn't a word, Nota says so and nothing is counted. A word longer than the board is rejected too. Chat that isn't a single word is ignored, so talk freely.
+
+## Reading the board
+
+Nota answers each guess with one wide, landscape picture, so it fills the chat and you don't need to tap it.
+
+- At the top: the title, how many letters, and an empty row of slots for the hidden word.
+- One row per guess, oldest first: the player's name and colour dot on the left, the letter tiles in the middle (shorter words fill from the left), and the clue **A–B** in red on the right edge. A full-length guess is marked **CALL**.
+- The picture grows with the number of guesses. Up to the latest 12 rows are drawn; older ones are summarised as "+ N earlier guesses".
 
 ## The clue: A–B
 
@@ -42,11 +50,11 @@ With the secret **PLANET**:
 
 ## Winning
 
-The first player to call the word wins **3 points per letter + 10** (a 6-letter word is worth 28). Points and wins add up on the leaderboard.
+The first player to call the word wins **3 points per letter + 10** (a 6-letter word is worth 28). Points and wins add up on the leaderboard. Nota then posts the winner card with the word and waits: it does not start another game by itself. Type `new game` (or `new game 5`) when you're ready. If you type a word in the meantime, Nota just reminds you to type `new game`.
 
 ## Cancelling
 
-Stuck? Type `vote cancel`. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word, no winner. Type `new game` to play again.
+Stuck? Type `vote cancel`. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word, no winner, and waits: it says "Type `new game` to play again." and does not start a new game on its own.
 
 ## Play with friends (shared game)
 
@@ -54,17 +62,18 @@ Each friend plays from their own Nota, and everyone sees the same board.
 
     new shared game   you get a room code, like K7P3. Send it to your friends. new shared game 5 sets the room's length (3 to 10); plain new shared game is random.
     join K7P3         your friends type this to their own Nota (2 to 8 players).
-    start             the host starts when everyone's in. start 5 (or any length from 3 to 10) sets the length for this round and later ones; plain start keeps the room's current length.
+    start             the host starts when everyone's in. start 5 (or any length from 3 to 10) sets the length for this round and later ones; plain start keeps the room's current length (random if none was set).
     board             see the board and whose turn it is.
     leave             leave the room and go back to solo games.
 
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
 - **Your turn.** Type words for clues, as many as you like. A word of the full length is your call: right wins, wrong ends your turn.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
-- **Timer.** Each turn is 5 minutes. Then you get a "1 minute left" note, and after 6 minutes the turn passes to the next player.
+- **Timer.** Each turn is 5 minutes. Then you get a "1 minute left" note, and after 6 minutes the turn is skipped and passes to the next player. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then.
-- **Ending a round.** First right call wins 3 points per letter + 10. `vote cancel` ends the round when more than half of the players vote. The host types `start` for another round (or `start 5` for a 5-letter word); the room keeps its own scores. Friends can still join with `join CODE`.
-- Rooms close after 24 hours with no moves. The server only keeps display names, the board and the room's scores.
+- **Ending a round.** First right call wins 3 points per letter + 10. `vote cancel` ends the round when more than half of the players vote. Nota waits, and the result message ends with an invite, for example: "Ana types start for another round (or start 5 for a 5-letter word). Friends can join with join K7P3." The host types `start` or `start 5`; the room keeps its own scores.
+- **Typing `new game` in a room** just points you to `leave`; your solo game and scores are kept and come back after `leave`.
+- Rooms close after 24 hours with no moves; the room code stops working then. The server only keeps display names, the board and the room's scores.
 
 ## Tips
 

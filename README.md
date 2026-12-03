@@ -1,6 +1,6 @@
 # Nota
 
-A multiplayer hidden-word game played in a chat. Nota hides a real English word and shows one slot per letter. You type any real word up to that length, and Nota answers with a two-number clue **A–B**: A = letters in common, B = how many of those are in the same slot. A word of the full length is a call. First right call wins.
+A multiplayer hidden-word game played in a chat. Nota hides a real English word and shows one slot per letter on a wide board picture that fills a phone chat. You type any real word up to that length, and Nota answers with a two-number clue **A–B**: A = letters in common, B = how many of those are in the same slot. A word of the full length is a call. First right call wins.
 
 Copyright (c) 2026 RealOpenArmy. All rights reserved. Source-available, **non-commercial** license: see `LICENSE`, `TERMS.md` and `NOTICE.md`. "Nota", the logo and the art are not licensed for other products.
 
@@ -28,7 +28,7 @@ Every command prints one JSON line:
 | Command | Does |
 |---|---|
 | `nota say --chat C --player P [--msg ID] "<raw chat text>"` | Route a chat message. `status: ignored` if it is not for Nota. The entry point the bot uses. |
-| `nota new --chat C --player P` | Start a game if none is active, else `game_active`. |
+| `nota new --chat C --player P [--length N]` | Start a game if none is active, else `game_active`. `--length` picks 3 to 10 letters; plain is random. A finished game is never restarted automatically. |
 | `nota guess --chat C --player P WORD` | Guess: real word, 1..length letters. Full length = call. |
 | `nota vote --chat C --player P [cancel]` | Vote to cancel. |
 | `nota board --chat C` | Current board. |
@@ -47,7 +47,7 @@ Every command prints one JSON line:
 
 What `say` does with a message:
 
-- `new game`, `vote cancel`, `board`, `scores`, `rules`, `help`: that command.
+- `new game` (or `new game 5`, 3 to 10 letters), `vote cancel`, `board`, `scores`, `rules`, `help`: that command. After a win or cancel nothing restarts by itself; type `new game`.
 - `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` (or `start 5`) and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
 - While the chat is in a shared room, words, `vote cancel`, `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched.
 - One word, with or without trailing `.!?,`: a guess. An old `probe` or `call` prefix before the word is still accepted.
