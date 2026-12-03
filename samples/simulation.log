@@ -1,0 +1,85 @@
+[sim] @mina: new game
+    -> started: New game! 6 letters. Type any word up to 6 letters for a clue (shorter is fine). A 6-letter word is a call.  ['/tmp/nsamp/renders/sim-813221ca/g1-board-0.png']
+[sim] @mina: stone
+    -> probed: @mina · STONE 3–2  ['/tmp/nsamp/renders/sim-813221ca/g1-board-1.png']
+[sim] @alex: plan
+    -> probed: @alex · PLAN 4–4  ['/tmp/nsamp/renders/sim-813221ca/g1-board-2.png']
+[sim] @sam: table
+    -> probed: @sam · TABLE 4–1  ['/tmp/nsamp/renders/sim-813221ca/g1-board-3.png']
+[sim] @mina: nice one lol
+    -> ignored
+[sim] @mina: plate
+    -> probed: @mina · PLATE 5–4  ['/tmp/nsamp/renders/sim-813221ca/g1-board-4.png']
+[sim] @alex: cane
+    -> probed: @alex · CANE 3–0  ['/tmp/nsamp/renders/sim-813221ca/g1-board-5.png']
+[sim] @sam: planets
+    -> rejected: PLANETS is too long. The board has 6 letters.  []
+[sim] @sam: xqzt
+    -> rejected: XQZT isn't in my word list.  []
+[sim] @alex: new game
+    -> game_active: A game is going: 6 letters, 5 guesses so far. Keep guessing, or type vote cancel.  ['/tmp/nsamp/renders/sim-813221ca/g1-board-5.png']
+[sim] @sam: planer
+    -> wrong_call: @sam calls PLANER: 5–5. Not it, keep going.  ['/tmp/nsamp/renders/sim-813221ca/g1-board-6.png']
+[sim] @mina: plan
+    -> repeat: PLAN was already tried by @alex: 4–4.  []
+[sim] @alex: planet
+    -> won: @alex called it: PLANET! +28 points (6×3 + 10). Found after 7 guesses. Type new game to play again.  ['/tmp/nsamp/renders/sim-813221ca/g1-winner.png']
+[vote] @mina: new game
+    -> started: New game! 6 letters. Type any word up to 6 letters for a clue (shorter is fine). A 6-letter word is a call.  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-board-0.png']
+[vote] @mina: tea
+    -> probed: @mina · TEA 2–0  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-board-1.png']
+[vote] @alex: rag
+    -> probed: @alex · RAG 3–1  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-board-2.png']
+[vote] @sam: den
+    -> probed: @sam · DEN 3–0  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-board-3.png']
+[vote] @kim: stop
+    -> probed: @kim · STOP 0–0  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-board-4.png']
+[vote] @mina: grand
+    -> probed: @mina · GRAND 5–1  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-board-5.png']
+[vote] @sam: range
+    -> probed: @sam · RANGE 5–2  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-board-6.png']
+[vote] @lurker: vote cancel
+    -> rejected: Only players in this game can vote. Make a guess first.  []
+[vote] @mina: vote cancel
+    -> vote_recorded: @mina votes to cancel: 1 of 2 needed (2 active players).  []
+[vote] @sam: vote cancel
+    -> cancelled: Vote passed (2 of 2). The word was GARDEN. New game: 6 letters. Type any word up to 6 letters for a clue (shorter is fine). A 6-letter word is a call.  ['/tmp/nsamp/renders/vote-fd63f1ed/g1-cancelled.png', '/tmp/nsamp/renders/vote-fd63f1ed/g2-board-0.png']
+[long] @ana: new game
+    -> started: New game! 9 letters. Type any word up to 9 letters for a clue (shorter is fine). A 9-letter word is a call.  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-0.png']
+[long] @ana: cat
+    -> probed: @ana · CAT 2–1  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-1.png']
+[long] @ben: dog
+    -> probed: @ben · DOG 1–0  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-2.png']
+[long] @chloe_the_very_long_name: map
+    -> probed: @chloe_the_very_long_name · MAP 3–0  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-3.png']
+[long] @dev: chip
+    -> probed: @dev · CHIP 4–2  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-4.png']
+[long] @ana: camp
+    -> probed: @ana · CAMP 4–1  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-5.png']
+[long] @ben: champ
+    -> probed: @ben · CHAMP 5–5  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-6.png']
+[long] @chloe_the_very_long_name: pianos
+    -> probed: @chloe_the_very_long_name · PIANOS 6–1  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-7.png']
+[long] @dev: onions
+    -> probed: @dev · ONIONS 4–0  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-8.png']
+[long] @ana: scoops
+    -> probed: @ana · SCOOPS 4–1  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-9.png']
+[long] @ben: champion
+    -> probed: @ben · CHAMPION 8–8  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-10.png']
+[long] @chloe_the_very_long_name: machine
+    -> probed: @chloe_the_very_long_name · MACHINE 6–0  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-11.png']
+[long] @dev: sponsor
+    -> probed: @dev · SPONSOR 4–0  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-12.png']
+[long] @ana: mansion
+    -> probed: @ana · MANSION 6–0  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-13.png']
+[long] @ben: chimps
+    -> probed: @ben · CHIMPS 6–4  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-14.png']
+[long] @chloe_the_very_long_name: phonics
+    -> probed: @chloe_the_very_long_name · PHONICS 7–1  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-15.png']
+[long] @dev: board
+    -> board: 9 letters, 15 guesses so far.  ['/tmp/nsamp/renders/long-bd3027fa/g1-board-15.png']
+[sim] @x: scores
+    -> scores: Scores
+1. @alex  28 pts · 1 win  []
+Scores
+1. @alex  28 pts · 1 win

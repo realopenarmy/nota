@@ -1,0 +1,486 @@
+"""Board, winner card, cancelled card and avatar images (paper-notebook style)."""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from .paths import FONTS, renders_dir
+
+S = 2  # supersample factor
+W = 1080
+MIN_H = 1350
+BIND = 34
+MAX_ROWS = 12
+MAX_PAPER_H = 2220  # tallest board: 3-letter word, 12 rows
+# JPEG (4:4:4, q90) is ~340 KB and encodes in ~10 ms; the same board as PNG is ~2 MB and ~150 ms.
+# NOTA_IMAGE_FORMAT=png switches every picture back to PNG.
+IMAGE_FORMAT = os.environ.get("NOTA_IMAGE_FORMAT", "jpg").lower().replace("jpeg", "jpg")
+COPYRIGHT = "\u00a9 Nota, all rights reserved"
+
+INK = (36, 22, 12, 255)
+MUTED = (110, 86, 58, 255)
+DIM = (138, 114, 84, 255)
+SEAL = (163, 52, 32, 255)
+TILE = (250, 243, 226, 255)
+TILE_EDGE = (92, 64, 38, 255)
+EMPTY_EDGE = (176, 150, 112, 170)
+
+
+# ---------- fonts ----------
+
+@lru_cache(maxsize=64)
+def _font(name: str, px: float, weight: int | None = None) -> ImageFont.FreeTypeFont:
+    f = ImageFont.truetype(str(FONTS / name), size=max(1, int(round(px * S))))
+    if weight is not None:
+        try:
+            vals = []
+            for ax in f.get_variation_axes():
+                nm = ax["name"].decode() if isinstance(ax["name"], bytes) else str(ax["name"])
+                if "eight" in nm:
+                    vals.append(max(ax["minimum"], min(ax["maximum"], weight)))
+                elif "ptical" in nm:
+                    vals.append(max(ax["minimum"], min(ax["maximum"], px)))
+                else:
+                    vals.append(ax["default"])
+            f.set_variation_by_axes(vals)
+        except OSError:
+            pass
+    return f
+
+
+def title_font(px, w=650):
+    return _font("PlayfairDisplay.ttf", px, w)
+
+
+def serif(px, style="Semibold"):
+    return _font(f"SourceSerifPro-{style}.ttf", px)
+
+
+def italic(px, w=420):
+    return _font("Newsreader-Italic.ttf", px, w)
+
+
+def sans(px, w=750):
+    return _font("Nunito.ttf", px, w)
+
+
+# ---------- paper ----------
+
+PAPER_VERSION = 2  # bump when the paper drawing changes so old caches are ignored
+
+
+def _paper(h: int) -> Image.Image:
+    """Paper + ruled lines + stitched burgundy binding, as an RGBA canvas at S scale.
+    The 1x paper is cached on disk by height (a small PNG); the S-scale canvas is an upscale of it."""
+    cache = renders_dir() / "_cache"
+    path = cache / f"paper{PAPER_VERSION}-{W}x{h}.png"
+    if path.exists():
+        base = Image.open(path).convert("RGB")
+    else:
+        cache.mkdir(parents=True, exist_ok=True)
+        base = _make_paper(h)
+        base.save(path, "PNG", compress_level=1)
+    # nearest-neighbour upscale is nearly free and the 2x2 box reduce in _finish returns the paper exactly
+    return base.resize((W * S, h * S), Image.Resampling.NEAREST).convert("RGBA")
+
+
+def _make_paper(h: int) -> Image.Image:
+    """Draw the 1x paper (about 0.2 s, once per height)."""
+    import numpy as np
+    w = W
+    rng = np.random.default_rng(17)
+    base = np.empty((h, w, 3), dtype=np.float32)
+    base[:] = (244, 232, 206)
+    blot = rng.normal(0, 1, (h // 8 + 1, w // 8 + 1)).astype(np.float32)
+    blot = (blot - blot.min()) / (np.ptp(blot) + 1e-6) * 255
+    b = np.asarray(Image.fromarray(blot.astype(np.uint8), "L").resize((w, h), Image.Resampling.BICUBIC),
+                   dtype=np.float32) - 128
+    base[..., 0] += b * 0.08
+    base[..., 1] += b * 0.05
+    base[..., 2] += b * 0.02
+    base += rng.normal(0, 2.4, (h, w, 1))
+    yy, xx = np.ogrid[:h, :w]  # warm vignette toward the edges
+    r = np.sqrt(((xx - w / 2) / (w * 0.85)) ** 2 + ((yy - h * 0.46) / (h * 0.9)) ** 2)
+    f = np.clip(1 - 0.22 * np.clip(r - 0.45, 0, 1) ** 1.15, 0, 1)[..., None]
+    base = base * f + np.array([168, 140, 100]) * (1 - f)
+    img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+
+    # ruled lines, binding and holes: drawn at 2x for smooth edges, then folded in at 1x
+    k = 2
+    over = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
+    for y in range(40 * k, h * k, 36 * k):
+        d.line([(54 * k, y), (w * k - 36 * k, y)], fill=(176, 148, 108, 36), width=k)
+    bw = BIND * k
+    for x in range(bw):
+        t = x / (bw - 1)
+        d.line([(x, 0), (x, h * k)], fill=(int(92 - 16 * t), int(36 - 8 * t), int(32 - 6 * t), 255))
+    d.line([(bw, 0), (bw, h * k)], fill=(196, 150, 110, 70), width=2 * k)
+    hr = int(2.4 * k)
+    for y in range(28 * k, h * k - 20 * k, 28 * k):
+        cx = 17 * k
+        d.ellipse([cx - hr, y - hr, cx + hr, y + hr], fill=(40, 16, 14, 220))
+    over = over.resize((w, h), Image.Resampling.LANCZOS)
+    return Image.alpha_composite(img, over).convert("RGB")
+
+
+# ---------- primitives ----------
+
+class Layers:
+    """Batch translucent shapes and shadows so each is composited (and blurred) once."""
+
+    def __init__(self, size):
+        # shadows are soft, so they are drawn and blurred at 1x (about 4x cheaper) and scaled up
+        self.size = size
+        self.shadow = Image.new("L", (size[0] // S, size[1] // S), 0)
+        self.over = Image.new("RGBA", size, (0, 0, 0, 0))
+        self.sd = ImageDraw.Draw(self.shadow)
+        self.od = ImageDraw.Draw(self.over)
+        self.solid = []  # (box, radius, fill, outline, width) drawn after compositing
+        self.after = []  # callables(img) run last (text etc.)
+
+    shadow_rgb = (80, 50, 20)
+
+    def shadow_box(self, box, radius, dy=1.5, color=(80, 50, 20, 44)):
+        x0, y0, x1, y1 = box
+        self.sd.rounded_rectangle([x0, y0 + dy, x1, y1 + dy], radius=radius, fill=color[3])
+        self.shadow_rgb = color[:3]
+
+    def rr(self, box, radius, fill=None, outline=None, width=1):
+        self.od.rounded_rectangle([v * S for v in box], radius=radius * S, fill=fill, outline=outline,
+                                  width=max(1, int(width * S)))
+
+    def solid_rr(self, box, radius, fill, outline, width):
+        self.solid.append((box, radius, fill, outline, width))
+
+    def flatten(self, img, blur=3):
+        if self.shadow.getbbox():
+            mask = self.shadow.filter(ImageFilter.GaussianBlur(blur)).resize(self.size, Image.Resampling.BILINEAR)
+            img.paste(self.shadow_rgb, (0, 0), mask)
+        img = Image.alpha_composite(img, self.over)
+        d = ImageDraw.Draw(img)
+        for box, radius, fill, outline, width in self.solid:
+            d.rounded_rectangle([v * S for v in box], radius=radius * S, fill=fill, outline=outline,
+                                width=max(1, int(width * S)))
+        for fn in self.after:
+            fn(img)
+        return img
+
+
+def _text(img, xy, text, font, fill, anchor="mm"):
+    ImageDraw.Draw(img).text((xy[0] * S, xy[1] * S), text, font=font, fill=fill, anchor=anchor)
+
+
+def _tracked(img, xy, text, font, fill, tracking):
+    d = ImageDraw.Draw(img)
+    widths = [font.getlength(c) for c in text]
+    total = sum(widths) + tracking * S * (len(text) - 1)
+    x = xy[0] * S - total / 2
+    for c, wd in zip(text, widths):
+        d.text((x, xy[1] * S), c, font=font, fill=fill, anchor="lm")
+        x += wd + tracking * S
+
+
+def _tally(img, x, cy, h, color, width):
+    """Five-bar tally: four uprights and a slash. Returns the x after it."""
+    d = ImageDraw.Draw(img)
+    gap = h * 0.30
+    for i in range(4):
+        tx = (x + i * gap) * S
+        d.line([(tx, (cy - h / 2) * S), (tx, (cy + h / 2) * S)], fill=color, width=int(width * S))
+    d.line([((x - 0.18 * h) * S, (cy - h / 2 + 0.08 * h) * S),
+            ((x + 3 * gap + 0.18 * h) * S, (cy + h / 2 - 0.08 * h) * S)], fill=color, width=int(width * S))
+    return x + 3 * gap
+
+
+def _hex(c: str, a=255):
+    c = c.lstrip("#")
+    return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), a)
+
+
+def _fit(text: str, font, max_w: float) -> str:
+    if font.getlength(text) <= max_w * S:
+        return text
+    while text and font.getlength(text + "\u2026") > max_w * S:
+        text = text[:-1]
+    return text + "\u2026"
+
+
+CX = BIND + (W - BIND) / 2  # optical centre of the page, right of the binding
+
+
+def _header(img, length: int | None, sub: str | None = "Shorter words are fine", y0=110):
+    tf = title_font(96)
+    tw = tf.getlength("Nota") / S
+    tally_w, gap = 34, 28
+    left = CX - (tally_w + gap + tw) / 2
+    _tally(img, left + 4, y0 + 10, 38, SEAL, 2.6)
+    _text(img, (left + tally_w + gap, y0), "Nota", tf, INK, "lm")
+    if length:
+        _tracked(img, (CX, y0 + 86), f"{length} LETTERS", serif(18), MUTED, 4.2)
+    if sub:
+        _text(img, (CX, y0 + 126), sub, italic(24), DIM)
+
+
+def _footer(img, h, hint="type any word  \u00b7  vote cancel"):
+    if hint:
+        _text(img, (CX, h - 110), hint, italic(21), MUTED)
+    _text(img, (CX, h - 44), COPYRIGHT, serif(13, "Regular"), (130, 106, 78, 255))
+
+
+def _tile(L: Layers, box, letter=None, font=None, radius=5):
+    if letter is None:
+        L.rr(box, radius, fill=(255, 250, 236, 40), outline=EMPTY_EDGE, width=1.4)
+        return
+    L.shadow_box(box, radius)
+    L.solid_rr(box, radius, TILE, TILE_EDGE, 1.8)
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2 - 1
+    L.after.append(lambda img: _text(img, (cx, cy), letter, font, INK))
+
+
+def _blank(L: Layers, box, radius=5):
+    x0, y0, x1, y1 = box
+    L.rr(box, radius, fill=(255, 250, 236, 50), outline=(140, 110, 78, 90), width=1.2)
+    yl = y1 - max(6, (y1 - y0) * 0.1)
+    inset = max(5, (x1 - x0) * 0.08)
+    tick = max(6, (y1 - y0) * 0.1)
+    for seg in ([(x0 + inset, yl), (x1 - inset, yl)], [(x0 + inset, yl - tick), (x0 + inset, yl)],
+                [(x1 - inset, yl - tick), (x1 - inset, yl)]):
+        L.od.line([(x * S, y * S) for x, y in seg], fill=INK, width=int(2.2 * S))
+
+
+def _finish(img: Image.Image, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = img.convert("RGB").reduce(S)  # S x S box average = the supersampling filter
+    if path.suffix == ".png":
+        out.save(path, "PNG", compress_level=1)
+    else:
+        out.save(path, "JPEG", quality=90, subsampling=0)
+    return path
+
+
+# ---------- board ----------
+
+def _geometry(n: int):
+    name_w, clue_w, g1, g2 = 196, 140, 16, 22
+    avail = (W - BIND) - 2 * 40 - name_w - clue_w - g1 - g2
+    gap = 12 if n <= 6 else 9 if n <= 8 else 7
+    tile = min(94, int((avail - (n - 1) * gap) / n))
+    tiles_w = n * tile + (n - 1) * gap
+    left = CX - (name_w + g1 + tiles_w + g2 + clue_w) / 2
+    return {"tile": tile, "gap": gap, "name_x": left, "name_w": name_w,
+            "tiles_x": left + name_w + g1, "clue_x": left + name_w + g1 + tiles_w + g2, "clue_w": clue_w,
+            "tiles_w": tiles_w}
+
+
+def render_board(spec: dict, path: Path) -> Path:
+    n = spec["length"]
+    rows = spec["rows"]
+    hidden = max(0, len(rows) - MAX_ROWS)
+    shown = rows[hidden:]
+    G = _geometry(n)
+    t = G["tile"]
+    pitch = t + max(26, int(t * 0.34))
+    secret_top = 300
+    first = secret_top + t + 64 + (46 if hidden else 0)
+    body_end = first + max(1, len(shown)) * pitch
+    h = max(1080, body_end + 200 + (230 if not shown else 0))
+    h = -(-h // 60) * 60  # round up so the paper cache stays small
+    img = _paper(h)
+    _header(img, n)
+    d = ImageDraw.Draw(img)
+    rule_y = 274
+    half = max(300, G["tiles_w"] / 2 + 40)
+    d.line([((CX - half) * S, rule_y * S), ((CX + half) * S, rule_y * S)],
+           fill=(120, 86, 54, 110), width=int(1.25 * S))
+
+    def tbox(col, top):
+        x0 = G["tiles_x"] + col * (t + G["gap"])
+        return (x0, top, x0 + t, top + t)
+
+    L = Layers(img.size)
+    for c in range(n):
+        _blank(L, tbox(c, secret_top))
+
+    lf = serif(t * 0.45)
+    nf = italic(23 if len(shown) < 10 else 21, 460)
+    cf = title_font(min(48, t * 0.52), 700)
+    tagf = serif(12)
+    if hidden:
+        _text(img, (CX, first - 30), f"+ {hidden} earlier guess{'es' if hidden != 1 else ''}", italic(23, 460), MUTED)
+    if not shown:
+        y = first + 10
+        _text(img, (CX, y), "No guesses yet. Type any word.", italic(30, 460), MUTED)
+        _text(img, (CX, y + 90), "Every guess gets a clue  A\u2013B", serif(24), INK)
+        _text(img, (CX, y + 132), "A = letters in common   \u00b7   B = of those, in the same slot", italic(22), DIM)
+        _text(img, (CX, y + 190), "e.g. vs WATER:   PLAY 1\u20130   \u00b7   WA 2\u20132", italic(22), DIM)
+    for i, r in enumerate(shown):
+        top = first + i * pitch
+        cy = top + t / 2
+        name = _fit(r["player"], nf, G["name_w"] - 34)
+        right = G["name_x"] + G["name_w"] - 6
+        name_cy = cy - (8 if r["kind"] == "call" else 0)
+        _text(img, (right, name_cy), name, nf, MUTED, "rm")
+        nw = nf.getlength(name) / S
+        dx = right - nw - 15
+        ImageDraw.Draw(img).ellipse([(dx - 8) * S, (name_cy - 8) * S, (dx + 8) * S, (name_cy + 8) * S],
+                                    fill=_hex(r["color"]))
+        if r["kind"] == "call":
+            _tracked_right(img, right, cy + 16, "CALL", tagf, SEAL, 2.5)
+        for c in range(n):
+            letter = r["word"][c] if c < len(r["word"]) else None
+            _tile(L, tbox(c, top), letter, lf)
+        _text(img, (G["clue_x"] + G["clue_w"] / 2, cy - 2), f"{r['a']}\u2013{r['b']}", cf, SEAL)
+    img = L.flatten(img)
+    _footer(img, h)
+    return _finish(img, path)
+
+
+def _tracked_right(img, right, cy, text, font, fill, tracking):
+    total = (sum(font.getlength(c) for c in text) + tracking * S * (len(text) - 1)) / S
+    _tracked(img, (right - total / 2, cy), text, font, fill, tracking)
+
+
+# ---------- cards ----------
+
+def _word_tiles(img, word, top, max_tile=104, filled=True):
+    n = len(word)
+    gap = 12 if n <= 6 else 8
+    avail = (W - BIND) - 2 * 70
+    t = min(max_tile, int((avail - (n - 1) * gap) / n))
+    x = CX - (n * t + (n - 1) * gap) / 2
+    lf = serif(t * 0.46)
+    L = Layers(img.size)
+    for ch in word:
+        _tile(L, (x, top, x + t, top + t), ch if filled else None, lf, radius=6)
+        x += t + gap
+    return L.flatten(img), t
+
+
+def _stamp(img, text, center, angle, px=54):
+    f = serif(px, "Bold")
+    tw = f.getlength(text)
+    pad = 26 * S
+    lw, lh = int(tw + 2 * pad), int(px * S * 1.75)
+    layer = Image.new("RGBA", (lw + 20, lh + 20), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rounded_rectangle([10, 10, 10 + lw, 10 + lh], radius=10 * S, outline=SEAL[:3] + (215,), width=5 * S)
+    _x, _y = 10 + lw / 2, 10 + lh / 2
+    widths = [f.getlength(c) for c in text]
+    tr = 6 * S
+    total = sum(widths) + tr * (len(text) - 1)
+    x = _x - total / 2
+    for c, wd in zip(text, widths):
+        d.text((x, _y), c, font=f, fill=SEAL[:3] + (215,), anchor="lm")
+        x += wd + tr
+    # worn ink: knock out speckles
+    import numpy as np
+    a = np.array(layer)
+    rng = np.random.default_rng(3)
+    a[..., 3] = (a[..., 3] * (rng.random(a.shape[:2]) > 0.12)).astype(np.uint8)
+    layer = Image.fromarray(a).rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+    cx, cy = center[0] * S, center[1] * S
+    img.alpha_composite(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)))
+    return img
+
+
+def render_winner(spec: dict, path: Path) -> Path:
+    h = MIN_H
+    img = _paper(h)
+    _header(img, None, None)
+    _text(img, (CX, 350), "Called it!", title_font(88, 700), INK)
+    nf = italic(38, 480)
+    name = _fit(spec["player"], nf, 640)
+    nw = nf.getlength(name) / S
+    x0 = CX - (nw + 36) / 2
+    ny = 448
+    ImageDraw.Draw(img).ellipse([x0 * S, (ny - 12) * S, (x0 + 24) * S, (ny + 12) * S], fill=_hex(spec["color"]))
+    _text(img, (x0 + 36, ny), name, nf, MUTED, "lm")
+    img, t = _word_tiles(img, spec["word"], 540)
+    py = 540 + t + 150
+    _text(img, (CX, py), f"+{spec['points']}", title_font(150, 700), SEAL)
+    _tracked(img, (CX, py + 108), "POINTS", serif(20), MUTED, 6)
+    n, p, pl = len(spec["word"]), spec["probes"], spec.get("players", 1)
+    line = f"{n} letters  \u00b7  {p} guess{'es' if p != 1 else ''}  \u00b7  {pl} player{'s' if pl != 1 else ''}"
+    _text(img, (CX, py + 178), line, italic(28), DIM)
+    _footer(img, h, "type new game to play again")
+    return _finish(img, path)
+
+
+def render_cancelled(spec: dict, path: Path) -> Path:
+    h = MIN_H
+    img = _paper(h)
+    _header(img, None, None)
+    _text(img, (CX, 360), "The word was", italic(42, 450), MUTED)
+    img, t = _word_tiles(img, spec["word"], 430)
+    y = 430 + t + 150
+    img = _stamp(img, "CANCELLED", (CX, y), 5, px=58)
+    v, a = spec["votes"], spec["active"]
+    _text(img, (CX, y + 120), f"by vote  \u00b7  {v} of {a} active player{'s' if a != 1 else ''}", italic(30, 450), MUTED)
+    pr = spec["probes"]
+    _text(img, (CX, y + 170), f"{pr} guess{'es' if pr != 1 else ''} made", italic(26), DIM)
+    _text(img, (CX, y + 270), "A new game has started.", italic(30, 480), SEAL)
+    _footer(img, h, "type any word  \u00b7  vote cancel")
+    return _finish(img, path)
+
+
+def render_avatar(path: Path, size=1024) -> Path:
+    img = _paper_square(size)
+    c = size / 2
+    d = ImageDraw.Draw(img)
+    for y in range(int(size * 0.08), size, int(size * 0.07)):  # faint notebook rules
+        d.line([(0, y * S), (size * S, y * S)], fill=(176, 148, 108, 22), width=S)
+    r = size * 0.43
+    d.ellipse([(c - r) * S, (c - r) * S, (c + r) * S, (c + r) * S], outline=(96, 34, 30, 255),
+              width=int(size * 0.014 * S))
+    f = _font("PlayfairDisplay.ttf", size * 0.50, 720)
+    _text(img, (c, c - size * 0.075), "N", f, INK)
+    th = size * 0.13
+    gap = th * 0.30
+    _tally(img, c - 1.5 * gap, c + size * 0.255, th, SEAL, size * 0.015)
+    return _finish(img, path)
+
+
+def _paper_square(size):
+    import numpy as np
+    w = h = size * S
+    rng = np.random.default_rng(5)
+    base = np.empty((h, w, 3), dtype=np.float32)
+    base[:] = (244, 232, 206)
+    base += rng.normal(0, 4.5, (h, w, 1))
+    yy, xx = np.ogrid[:h, :w]
+    r = np.sqrt(((xx - w / 2) / (w * 0.7)) ** 2 + ((yy - h / 2) / (h * 0.7)) ** 2)
+    f = np.clip(1 - 0.35 * np.clip(r - 0.4, 0, 1), 0, 1)[..., None]
+    base = base * f + np.array([168, 140, 100]) * (1 - f)
+    return Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+
+
+RENDERERS = {"board": render_board, "winner": render_winner, "cancelled": render_cancelled}
+
+
+def image_path(chat_key: str, spec: dict) -> Path:
+    tag = {"board": f"board-{len(spec.get('rows', []))}"}.get(spec["kind"], spec["kind"])
+    return renders_dir() / chat_key / f"{spec['game']}-{tag}.{IMAGE_FORMAT}"
+
+
+def render(chat_key: str, spec: dict, force: bool = False) -> Path:
+    path = image_path(chat_key, spec)
+    if force or not path.exists():
+        RENDERERS[spec["kind"]](spec, path)
+    return path
+
+
+def warm() -> int:
+    """Pre-draw the paper for every board height so no guess pays for it. Returns how many were built."""
+    cache = renders_dir() / "_cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    built = 0
+    for h in range(1080, MAX_PAPER_H + 1, 60):
+        path = cache / f"paper{PAPER_VERSION}-{W}x{h}.png"
+        if not path.exists():
+            _make_paper(h).save(path, "PNG", compress_level=1)
+            built += 1
+    return built

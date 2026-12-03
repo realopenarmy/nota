@@ -1,0 +1,25 @@
+# runtime
+state/
+renders/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.lock
+# early mockups and avatar experiments (not part of the release)
+mockups/
+avatar-options/
+tools/render_mockups.py
+# fonts used only by the mockups (the game's four families are committed with their OFL texts)
+fonts/Fraunces.ttf
+fonts/Fredoka.ttf
+fonts/IBMPlexMono-Medium.ttf
+fonts/Inter.ttf
+fonts/Newsreader.ttf
+fonts/Outfit.ttf
+fonts/PlayfairDisplay-Italic.ttf
+fonts/SourceSerifPro-It.ttf
+fonts/SpaceGrotesk.ttf
+# raw word sources with unclear or restricted terms (see data/SOURCES.md)
+data/sources/google-10000-usa-no-swears.txt
+data/sources/first-names.txt
