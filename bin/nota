@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Nota engine entry point. Uses the project venv when present.
+HERE="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+PY="$HERE/venv/bin/python"; [ -x "$PY" ] || PY=python3
+cd "$HERE" && exec "$PY" -m nota.cli "$@"

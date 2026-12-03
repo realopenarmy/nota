@@ -1,0 +1,75 @@
+Nota Source-Available Non-Commercial License, version 1.0
+
+Copyright (c) 2026 RealOpenArmy. All rights reserved.
+
+"Nota" means the software, game rules and design, word-list curation, artwork,
+images, documentation and everything else in this repository, except the
+third-party components listed in NOTICE.md, fonts/README.md and data/SOURCES.md,
+which keep their own licenses.
+
+1. What you may do
+   You may, for personal and non-commercial purposes only:
+   (a) read, study and run Nota;
+   (b) play Nota and run your own unmodified or lightly configured copy of the
+       bot for yourself, your friends or your community, free of charge;
+   (c) modify Nota for your own private, non-commercial use;
+   (d) share the unmodified repository, free of charge, if you keep this
+       license, NOTICE.md and every copyright notice intact, and do not
+       charge for it.
+
+2. What you may not do
+   Without the prior written permission of the copyright holder, you may not:
+   (a) use Nota or any part of it for a commercial purpose, including selling,
+       licensing, renting, sublicensing, bundling it with something sold, or
+       using it to earn revenue (ads, subscriptions, in-app purchases,
+       sponsorship, paid access, data sales);
+   (b) publish, release or distribute an app, game, website, bot or service
+       that is Nota, a clone of Nota, or derived from Nota's code, rules text,
+       board design or artwork, on any app store or anywhere else;
+   (c) use the name "Nota", the Nota logo, avatar, board and card artwork, or
+       anything confusingly similar, as or in the name or branding of another
+       product or service, or in a way that suggests it is endorsed by or
+       connected to the copyright holder;
+   (d) remove, hide or alter any copyright, license or attribution notice,
+       including the line "© Nota, all rights reserved" on the artwork;
+   (e) use Nota's code, rules text or artwork to train or build a product
+       you sell or offer commercially.
+
+3. Rights reserved
+   Nota is source-available, not open source. All rights not expressly granted
+   here are reserved by the copyright holder. This includes, without
+   limitation, the exclusive right to publish Nota or any derivative as an app
+   or game, to sell it, and to license it commercially. Nothing here transfers
+   ownership or grants a trademark license. Reading or running the code gives
+   you no right to the Nota name, logo or art beyond what section 1 allows.
+
+4. Contributions
+   If you send the copyright holder an idea, fix or other contribution, you
+   grant the copyright holder a perpetual, worldwide, royalty-free right to use
+   it in Nota, including commercially, without credit or payment, unless you
+   agree otherwise in writing before you send it.
+
+5. Termination
+   This license ends automatically if you break it. When it ends, you must
+   stop using and delete your copies. Sections 2, 3, 6 and 7 survive.
+
+6. No warranty, no liability
+   NOTA IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. TO THE
+   FULLEST EXTENT THE LAW ALLOWS, THE COPYRIGHT HOLDER IS NOT LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM NOTA OR ITS USE.
+
+7. Changes to this license
+   The copyright holder may release future versions of Nota under different
+   terms, including commercial or proprietary terms. A version you already
+   received stays under the license it came with for the rights this license
+   gave you in that copy; newer versions may carry a new license. Check the
+   LICENSE file that ships with each version.
+
+8. Third-party components
+   Fonts are licensed under the SIL Open Font License 1.1 (see fonts/licenses/).
+   Word lists are described in data/SOURCES.md. Those components keep their own
+   licenses, and this license does not change them.
+
+For permission to do anything this license does not allow, contact the
+copyright holder through the repository's issue tracker or profile page.

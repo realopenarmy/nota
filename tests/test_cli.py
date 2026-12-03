@@ -1,0 +1,144 @@
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from PIL import Image
+
+from nota import cli
+from nota.cli import parse
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_parse():
+    assert parse("new game") == ("new", None)
+    assert parse("New Game!") == ("new", None)
+    assert parse("vote cancel") == ("vote", None)
+    assert parse("scores") == ("scores", None)
+    assert parse("rules") == ("rules", None) and parse("help") == ("rules", None)
+    # a lone word is a (bare) guess, punctuation and case don't matter
+    assert parse("stone") == ("bare", "stone")
+    assert parse("  Stone?! ") == ("bare", "Stone")
+    # old prefixes still work, silently
+    assert parse("probe stone") == ("guess", "stone")
+    assert parse("CALL Planet") == ("guess", "Planet")
+    # chatter that is not a single word is not for Nota
+    for chatter in ("nice one lol", "I think it's planet", "hello there", "probe two words", "call me later",
+                    "12345", "st0ne", "caf\u00e9", ""):
+        assert parse(chatter) is None, chatter
+
+
+def say(chat, player, text, now, msg_id=None):
+    parsed = parse(text)
+    if parsed is None:
+        return {"status": "ignored"}
+    cmd, word = parsed
+    return cli.run(cmd, chat, player, word, now=now, msg_id=msg_id)
+
+
+def test_bare_word_is_a_guess_and_full_length_is_a_call():
+    cli.run("new", "w", "@a", now=1, secret="PLANET")
+    r = say("w", "@a", "stone", 2)
+    assert r["status"] == "probed" and r["message"] == "@a \u00b7 STONE 3\u20132" and r["image"]
+    r = say("w", "@a", "planer", 3)
+    assert r["status"] == "wrong_call" and (r["a"], r["b"]) == (5, 5)
+    r = say("w", "@b", "planet!", 4)
+    assert r["status"] == "won" and r["points"] == 28 and r["winner"] == "@b"
+
+
+def test_old_probe_and_call_prefixes_still_work():
+    cli.run("new", "o", "@a", now=1, secret="PLANET")
+    assert say("o", "@a", "probe stone", 2)["message"] == "@a \u00b7 STONE 3\u20132"
+    assert say("o", "@a", "call plan", 3)["status"] == "probed"  # shorter than the board: just a clue
+    assert say("o", "@a", "call planet", 4)["status"] == "won"
+
+
+def test_non_words_and_long_words_get_short_replies():
+    cli.run("new", "n", "@a", now=1, secret="PLANET")
+    r = say("n", "@a", "zzqxk", 2)
+    assert r["status"] == "rejected" and r["message"] == "ZZQXK isn't in my word list." and not r["images"]
+    r = say("n", "@a", "planets", 3)
+    assert r["status"] == "rejected" and r["message"] == "PLANETS is too long. The board has 6 letters."
+    assert cli.run("board", "n", None)["message"].startswith("6 letters, 0 guesses so far")
+
+
+def test_chatter_and_idle_words_stay_quiet():
+    # no game running: a lone word is just talk
+    assert say("q", "@a", "hello", 1)["status"] == "ignored"
+    assert say("q", "@a", "thanks!", 2)["status"] == "ignored"
+    cli.run("new", "q", "@a", now=3, secret="PLANET")
+    assert say("q", "@a", "nice one lol", 4)["status"] == "ignored"
+    assert say("q", "@a", "lol", 5)["status"] == "ignored"  # not a word, but chatter
+    assert say("q", "@a", "hahaha", 6)["status"] == "ignored"
+    assert cli.run("board", "q", None)["message"].startswith("6 letters, 0 guesses so far")
+    # a real word that is also chatter-ish still counts as a guess
+    assert say("q", "@a", "wow", 7)["status"] == "probed"
+
+
+def test_commands_beat_guesses():
+    cli.run("new", "c", "@a", now=1, secret="PLANET")
+    assert say("c", "@a", "board", 2)["status"] == "board"
+    assert say("c", "@a", "scores", 3)["status"] == "scores"
+    assert say("c", "@a", "help", 4)["status"] == "rules"
+    assert say("c", "@a", "new", 5)["status"] == "game_active"
+
+
+def test_idempotent_msg_ids():
+    a = cli.run("new", "chat1", "@a", now=1000, msg_id="m1", secret="PLANET")
+    b = cli.run("new", "chat1", "@a", now=1001, msg_id="m1", secret="CAT")
+    assert b["duplicate"] and b["status"] == a["status"] == "started"
+    p1 = cli.run("guess", "chat1", "@a", "stone", now=1002, msg_id="m2")
+    p2 = cli.run("guess", "chat1", "@a", "stone", now=1003, msg_id="m2")
+    assert p1["status"] == "probed" and p2["duplicate"]
+    assert cli.run("board", "chat1", None)["message"].startswith("6 letters, 1 guess ")
+
+
+def test_concurrent_probes_all_recorded():
+    cli.run("new", "chatc", "@a", now=1000, secret="PLANET")
+    words = ["stone", "plan", "table", "plate", "cane", "lane", "tan", "net"]
+    errs = []
+
+    def go(i, w):
+        try:
+            cli.run("guess", "chatc", f"@p{i}", w, now=1000 + i, msg_id=f"x{i}")
+        except Exception as e:  # pragma: no cover
+            errs.append(e)
+
+    ts = [threading.Thread(target=go, args=(i, w)) for i, w in enumerate(words)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs
+    assert cli.run("board", "chatc", None)["message"].startswith(f"6 letters, {len(words)} guesses")
+
+
+def test_cli_subprocess_json_and_images(tmp_path):
+    env = {"NOTA_STATE": str(tmp_path / "s"), "NOTA_RENDERS": str(tmp_path / "r"), "PATH": "/usr/bin:/bin"}
+
+    def nota(*args):
+        out = subprocess.run([sys.executable, "-m", "nota.cli", *args], cwd=ROOT, env=env,
+                             capture_output=True, text=True, check=True).stdout
+        return json.loads(out)
+
+    r = nota("new", "--chat", "k", "--player", "@a", "--secret", "planet", "--now", "1")
+    assert r["status"] == "started" and Path(r["image"]).exists()
+    assert "probe" not in r["message"].lower()
+    r = nota("say", "--chat", "k", "--player", "@a", "--now", "2", "stone")
+    assert r["message"] == "@a \u00b7 STONE 3\u20132"
+    with Image.open(r["image"]) as im:
+        assert im.size[0] == 1080 and im.size[1] >= 1080
+    assert nota("say", "--chat", "k", "--player", "@a", "good luck all")["status"] == "ignored"
+    assert nota("rules")["message"].startswith("Nota rules")
+    assert "probe" not in nota("rules")["message"].lower()
+    assert nota("version")["status"] == "ok"
+
+
+def test_no_probe_keyword_in_player_facing_files():
+    """Nothing players or the bot read may still tell people to type `probe WORD` (changelog history is exempt)."""
+    for name in ("README.md", "GUIDE.md", "PLAYBOOK.md"):
+        text = (ROOT / name).read_text()
+        assert "probe WORD" not in text and "call WORD" not in text, name
+    from nota import render
+    import inspect
+    assert "probe WORD" not in inspect.getsource(render)
