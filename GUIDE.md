@@ -6,12 +6,54 @@ Nota hides a real English word. The board is one wide picture with one empty slo
 
 Just type a word. That's it.
 
-    new game        start a game (only when none is going). new game 5 picks a 5-letter word; any length from 3 to 10 is allowed. Plain new game is a random length. A number outside 3 to 10 gets a short note naming the range.
-    <any word>      type a real word, no keyword needed. Shorter than the board is fine. Free, unlimited.
-    vote cancel     vote to give up on this word
-    board           show the board again
-    scores          leaderboard
-    rules           the rules in short
+`new game`
+
+Start a game when none is going. The word length is random (3 to 10).
+
+You: `new game`  
+Nota: New game! 6 letters. Type any word up to 6 letters for a clue (shorter is fine). A 6-letter word is a call.
+
+`new game 5`
+
+Start a game with a 5-letter word. Any length from 3 to 10 works. A number outside that range gets: "Pick a length from 3 to 10, or type new game for a random one."
+
+You: `new game 5`  
+Nota: New game! 5 letters. Type any word up to 5 letters for a clue (shorter is fine). A 5-letter word is a call.
+
+`any word`
+
+Type a real word, no keyword needed. Shorter than the board is fine, and you can type as many as you like. A word of the exact length is a call.
+
+You: `STONE`  
+Nota: Ana · STONE 3–2
+
+`vote cancel`
+
+Vote to give up on this word. Only players who have guessed and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word and waits.
+
+You: `vote cancel`  
+Nota: Vote passed (1 of 1). The word was PLANET. Type `new game` to play again.
+
+`board`
+
+Show the board again, with a short status line.
+
+You: `board`  
+Nota: 6 letters, 3 guesses so far.
+
+`scores`
+
+The leaderboard for this chat.
+
+You: `scores`  
+Nota: Scores / 1. Ana  28 pts · 1 win
+
+`rules`
+
+The rules in short.
+
+You: `rules`  
+Nota: Nota rules / 1. new game: Nota hides a real word. The board shows one slot per letter. …
 
 A word that is **shorter** than the board gets a clue. A word with **exactly** the board's length is a **call**: if it's the secret you win, if not you just get a clue. Wrong calls cost nothing.
 
@@ -36,17 +78,17 @@ Tiles never change colour. Only the numbers tell you anything.
 
 Examples with the secret **WATER**:
 
-    PLAY   1–0   shares A, but not in the same slot
-    WA     2–2   W and A, both in place
-    TREAT  4–0   T, R, E, A shared (only one T counts), none in place
+- `PLAY` **1–0** — shares A, but not in the same slot
+- `WA` **2–2** — W and A, both in place
+- `TREAT` **4–0** — T, R, E, A shared (only one T counts), none in place
 
 With the secret **PLANET**:
 
-    STONE  3–2   T, N, E shared; N and E in place
-    PLAN   4–4   all four in place
-    TABLE  4–1   T, A, L, E shared; only E in place
-    PLATE  5–4
-    CANE   3–0
+- `STONE` **3–2** — T, N, E shared; N and E in place
+- `PLAN` **4–4** — all four in place
+- `TABLE` **4–1** — T, A, L, E shared; only E in place
+- `PLATE` **5–4**
+- `CANE` **3–0**
 
 ## Winning
 
@@ -60,11 +102,54 @@ Stuck? Type `vote cancel`. Only players who played this word and were active in 
 
 Each friend plays from their own Nota, and everyone sees the same board.
 
-    new shared game   you get a room code, like K7P3. Send it to your friends. new shared game 5 sets the room's length (3 to 10); plain new shared game is random.
-    join K7P3         your friends type this to their own Nota (2 to 8 players).
-    start             the host starts when everyone's in. start 5 (or any length from 3 to 10) sets the length for this round and later ones; plain start keeps the room's current length (random if none was set).
-    board             see the board and whose turn it is.
-    leave             leave the room and go back to solo games.
+`new shared game`
+
+You get a room code. Send it to your friends. The word length is random until you set one.
+
+You: `new shared game`  
+Nota: Shared game K7P3 is open. Friends type join K7P3 to their own Nota. Type start when everyone's in (2 to 8 players). You go first.
+
+`new shared game 5`
+
+Same, and the room's words will be 5 letters. Any length from 3 to 10 works.
+
+You: `new shared game 5`  
+Nota: Shared game K7P3 is open. Words will be 5 letters. Friends type join K7P3 to their own Nota. Type start when everyone's in (2 to 8 players). You go first.
+
+`join K7P3`
+
+Your friends type this to their own Nota (2 to 8 players).
+
+You: `join K7P3`  
+Nota: You joined shared game K7P3. Players: Ana, Ben. Waiting for Ana to type start.
+
+`start`
+
+The host starts the round when everyone's in. Plain `start` keeps the room's current length (random if none was set).
+
+You: `start`  
+Nota: Shared game K7P3, round 1: 6 letters. Order: Ana → Ben. Each turn is 5 min. Your turn, Ana.
+
+`start 5`
+
+The host starts the round and sets the length to 5 letters for this round and later ones. Any length from 3 to 10 works.
+
+You: `start 5`  
+Nota: Shared game K7P3, round 1: 5 letters. Order: Ana → Ben. Each turn is 5 min. Your turn, Ana.
+
+`board`
+
+See the board and whose turn it is.
+
+You: `board`  
+Nota: Shared game K7P3, round 1: 5 letters, 2 guesses so far. Order: Ana → Ben. Your turn, Ana.
+
+`leave`
+
+Leave the room and go back to solo games. Your solo game and scores are kept.
+
+You: `leave`  
+Nota: You left shared game K7P3. Type new game to play solo, or new shared game.
 
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
 - **Your turn.** Type words for clues, as many as you like. A word of the full length is your call: right wins, wrong ends your turn.
