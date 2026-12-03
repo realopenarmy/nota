@@ -10,11 +10,14 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from .paths import FONTS, renders_dir
 
 S = 2  # supersample factor
-W = 1080
+W = 1080  # winner / cancelled cards
+BOARD_W = 1920  # boards: a wide card that fills a phone chat bubble
 MIN_H = 1350
 BIND = 34
+BOARD_BIND = 44
 MAX_ROWS = 12
-MAX_PAPER_H = 2220  # tallest board: 3-letter word, 12 rows
+MAX_PAPER_H = 2520  # cap so a long board stays wide enough in chat
+MIN_BOARD_H = 720
 # JPEG (4:4:4, q90) is ~340 KB and encodes in ~10 ms; the same board as PNG is ~2 MB and ~150 ms.
 # NOTA_IMAGE_FORMAT=png switches every picture back to PNG.
 IMAGE_FORMAT = os.environ.get("NOTA_IMAGE_FORMAT", "jpg").lower().replace("jpeg", "jpg")
@@ -72,25 +75,32 @@ def sans(px, w=750):
 PAPER_VERSION = 2  # bump when the paper drawing changes so old caches are ignored
 
 
-def _paper(h: int) -> Image.Image:
+def _bind(w: int) -> int:
+    return BOARD_BIND if w == BOARD_W else BIND
+
+
+def _cx(w: int) -> float:
+    return _bind(w) + (w - _bind(w)) / 2
+
+
+def _paper(h: int, w: int = W) -> Image.Image:
     """Paper + ruled lines + stitched burgundy binding, as an RGBA canvas at S scale.
-    The 1x paper is cached on disk by height (a small PNG); the S-scale canvas is an upscale of it."""
+    The 1x paper is cached on disk by size (a small PNG); the S-scale canvas is an upscale of it."""
     cache = renders_dir() / "_cache"
-    path = cache / f"paper{PAPER_VERSION}-{W}x{h}.png"
+    path = cache / f"paper{PAPER_VERSION}-{w}x{h}.png"
     if path.exists():
         base = Image.open(path).convert("RGB")
     else:
         cache.mkdir(parents=True, exist_ok=True)
-        base = _make_paper(h)
+        base = _make_paper(h, w)
         base.save(path, "PNG", compress_level=1)
     # nearest-neighbour upscale is nearly free and the 2x2 box reduce in _finish returns the paper exactly
-    return base.resize((W * S, h * S), Image.Resampling.NEAREST).convert("RGBA")
+    return base.resize((w * S, h * S), Image.Resampling.NEAREST).convert("RGBA")
 
 
-def _make_paper(h: int) -> Image.Image:
-    """Draw the 1x paper (about 0.2 s, once per height)."""
+def _make_paper(h: int, w: int = W) -> Image.Image:
+    """Draw the 1x paper (about 0.2 s, once per size)."""
     import numpy as np
-    w = W
     rng = np.random.default_rng(17)
     base = np.empty((h, w, 3), dtype=np.float32)
     base[:] = (244, 232, 206)
@@ -114,7 +124,7 @@ def _make_paper(h: int) -> Image.Image:
     d = ImageDraw.Draw(over)
     for y in range(40 * k, h * k, 36 * k):
         d.line([(54 * k, y), (w * k - 36 * k, y)], fill=(176, 148, 108, 36), width=k)
-    bw = BIND * k
+    bw = _bind(w) * k
     for x in range(bw):
         t = x / (bw - 1)
         d.line([(x, 0), (x, h * k)], fill=(int(92 - 16 * t), int(36 - 8 * t), int(32 - 6 * t), 255))
@@ -212,34 +222,41 @@ def _fit(text: str, font, max_w: float) -> str:
 CX = BIND + (W - BIND) / 2  # optical centre of the page, right of the binding
 
 
-def _header(img, length: int | None, sub: str | None = "Shorter words are fine", y0=110, room: str | None = None):
+def _header(img, length: int | None, sub: str | None = "Shorter words are fine", y0=110, room: str | None = None,
+           cx: float | None = None):
+    cx = CX if cx is None else cx
     tf = title_font(96)
     tw = tf.getlength("Nota") / S
     tally_w, gap = 34, 28
-    left = CX - (tally_w + gap + tw) / 2
+    left = cx - (tally_w + gap + tw) / 2
     _tally(img, left + 4, y0 + 10, 38, SEAL, 2.6)
     _text(img, (left + tally_w + gap, y0), "Nota", tf, INK, "lm")
     if length:
         label = f"{length} LETTERS" + (f"  \u00b7  ROOM {room}" if room else "")
-        _tracked(img, (CX, y0 + 86), label, serif(18), MUTED, 4.2)
+        _tracked(img, (cx, y0 + 86), label, serif(18), MUTED, 4.2)
     if sub:
-        _text(img, (CX, y0 + 126), sub, italic(24), DIM)
+        _text(img, (cx, y0 + 126), sub, italic(24), DIM)
 
 
-def _players_strip(img, players: list[dict], cy: float) -> None:
+def _players_strip(img, players: list[dict], cy: float, w: int | None = None, bind: int | None = None,
+                   cx: float | None = None) -> None:
     """Shared games: every player's colour dot and name in turn order; whose turn it is is underlined in red."""
+    w = W if w is None else w
+    bind = BIND if bind is None else bind
+    cx = CX if cx is None else cx
     n = max(1, len(players))
-    nf = italic(23 if n <= 4 else 20, 460)
-    tf = italic(23 if n <= 4 else 20, 640)
-    max_name = max(60, (W - BIND - 120) / n - 46)
+    wide = w >= BOARD_W
+    nf = italic((26 if n <= 4 else 22) if wide else (23 if n <= 4 else 20), 460)
+    tf = italic((26 if n <= 4 else 22) if wide else (23 if n <= 4 else 20), 640)
+    max_name = max(60, (w - bind - 120) / n - 46)
     items = []
     for p in players:
         f = tf if p.get("turn") else nf
         name = _fit(p["name"], f, max_name)
         items.append((p, name, f, f.getlength(name) / S))
     gap = 34
-    total = sum(24 + w for *_, w in items) + gap * (len(items) - 1)
-    x = CX - total / 2
+    total = sum(24 + ww for *_, ww in items) + gap * (len(items) - 1)
+    x = cx - total / 2
     d = ImageDraw.Draw(img)
     for p, name, f, w in items:
         d.ellipse([x * S, (cy - 8) * S, (x + 16) * S, (cy + 8) * S], fill=_hex(p["color"]))
@@ -249,10 +266,16 @@ def _players_strip(img, players: list[dict], cy: float) -> None:
         x += 24 + w + gap
 
 
-def _footer(img, h, hint="type any word  \u00b7  vote cancel"):
+def _footer(img, h, hint="type any word  \u00b7  vote cancel", cx: float | None = None, tight: bool = False):
+    cx = CX if cx is None else cx
+    if tight:
+        if hint:
+            _text(img, (cx, h - 72), hint, italic(22), MUTED)
+        _text(img, (cx, h - 28), COPYRIGHT, serif(14, "Regular"), (130, 106, 78, 255))
+        return
     if hint:
-        _text(img, (CX, h - 110), hint, italic(21), MUTED)
-    _text(img, (CX, h - 44), COPYRIGHT, serif(13, "Regular"), (130, 106, 78, 255))
+        _text(img, (cx, h - 110), hint, italic(21), MUTED)
+    _text(img, (cx, h - 44), COPYRIGHT, serif(13, "Regular"), (130, 106, 78, 255))
 
 
 def _tile(L: Layers, box, letter=None, font=None, radius=5):
@@ -289,81 +312,102 @@ def _finish(img: Image.Image, path: Path) -> Path:
 # ---------- board ----------
 
 def _geometry(n: int):
-    # Same row layout as before (name, tiles, clue), but tiles take more of the 1080 px width.
-    name_w, clue_w, g1, g2, side = 190, 116, 10, 14, 16
-    avail = (W - BIND) - 2 * side - name_w - clue_w - g1 - g2
-    gap = 12 if n <= 6 else 9 if n <= 8 else 7
-    tile = min(120, int((avail - (n - 1) * gap) / n))
+    """Name on the left, tiles spanning the wide card, clues against the right edge."""
+    w, bind = BOARD_W, BOARD_BIND
+    right, left_pad = 28, 20
+    name_w, clue_w, g1, g2 = 300, 220, 16, 28
+    max_tile = 280
+    gap = 16 if n <= 6 else 12 if n <= 8 else 8
+    name_x = bind + left_pad
+    tiles_x = name_x + name_w + g1
+    clue_x = w - right - clue_w
+    tiles_span = clue_x - g2 - tiles_x
+    tile = min(max_tile, int((tiles_span - (n - 1) * gap) / n))
     tiles_w = n * tile + (n - 1) * gap
-    left = CX - (name_w + g1 + tiles_w + g2 + clue_w) / 2
-    return {"tile": tile, "gap": gap, "name_x": left, "name_w": name_w,
-            "tiles_x": left + name_w + g1, "clue_x": left + name_w + g1 + tiles_w + g2, "clue_w": clue_w,
-            "tiles_w": tiles_w}
+    leftover = tiles_span - tiles_w
+    if leftover > 0 and n > 1:
+        gap += leftover // (n - 1)
+        tiles_w = n * tile + (n - 1) * gap
+    return {"tile": tile, "gap": gap, "name_x": name_x, "name_w": name_w,
+            "tiles_x": tiles_x, "clue_x": clue_x, "clue_w": clue_w, "tiles_w": tiles_w,
+            "w": w, "bind": bind}
 
 
 def render_board(spec: dict, path: Path) -> Path:
     n = spec["length"]
     rows = spec["rows"]
-    hidden = max(0, len(rows) - MAX_ROWS)
-    shown = rows[hidden:]
     G = _geometry(n)
     t = G["tile"]
-    pitch = t + max(26, int(t * 0.34))
-    secret_top = 300
-    first = secret_top + t + 64 + (46 if hidden else 0)
-    body_end = first + max(1, len(shown)) * pitch
-    h = max(1080, body_end + 200 + (230 if not shown else 0))
-    h = -(-h // 60) * 60  # round up so the paper cache stays small
-    img = _paper(h)
+    w, bind = G["w"], G["bind"]
+    cx = _cx(w)
+    pitch = t + max(24, int(t * 0.18))
+    secret_top = 280
+    footer = 100
+    shown_n = min(len(rows), MAX_ROWS)
+    hidden = max(0, len(rows) - shown_n)
+    while True:
+        first = secret_top + t + 52 + (46 if hidden else 0)
+        body_end = first + max(1, shown_n) * pitch
+        extra = 0 if shown_n else 200
+        h = max(MIN_BOARD_H, body_end + footer + extra)
+        h = -(-h // 60) * 60  # round up so the paper cache stays small
+        if h <= MAX_PAPER_H or shown_n <= 1:
+            break
+        shown_n -= 1
+        hidden = len(rows) - shown_n
+    shown = rows[len(rows) - shown_n:] if shown_n else []
+    hidden = max(0, len(rows) - shown_n)
+    first = secret_top + t + 52 + (46 if hidden else 0)
+    img = _paper(h, w)
     players = spec.get("players")
-    _header(img, n, None if players else "Shorter words are fine", room=spec.get("room"))
+    _header(img, n, None if players else "Shorter words are fine", room=spec.get("room"), cx=cx)
     if players:
-        _players_strip(img, players, 236)
+        _players_strip(img, players, 236, w=w, bind=bind, cx=cx)
     d = ImageDraw.Draw(img)
     rule_y = 274
-    half = max(300, G["tiles_w"] / 2 + 40)
-    d.line([((CX - half) * S, rule_y * S), ((CX + half) * S, rule_y * S)],
+    d.line([((bind + 28) * S, rule_y * S), ((w - 28) * S, rule_y * S)],
            fill=(120, 86, 54, 110), width=int(1.25 * S))
 
     def tbox(col, top):
         x0 = G["tiles_x"] + col * (t + G["gap"])
         return (x0, top, x0 + t, top + t)
 
+    rad = max(5, int(t * 0.045))
     L = Layers(img.size)
     for c in range(n):
-        _blank(L, tbox(c, secret_top))
-
+        _blank(L, tbox(c, secret_top), radius=rad)
     lf = serif(t * 0.48)
-    nf = italic(25 if len(shown) < 10 else 22, 460)
-    cf = title_font(min(64, t * 0.58), 700)
-    tagf = serif(14)
+    nf = italic(36 if len(shown) < 10 else 30, 460)
+    cf = title_font(min(110, t * 0.55), 700)
+    tagf = serif(16)
+    dot = max(8, int(t * 0.055))
     if hidden:
-        _text(img, (CX, first - 30), f"+ {hidden} earlier guess{'es' if hidden != 1 else ''}", italic(23, 460), MUTED)
+        _text(img, (cx, first - 30), f"+ {hidden} earlier guess{'es' if hidden != 1 else ''}", italic(26, 460), MUTED)
     if not shown:
         y = first + 10
-        _text(img, (CX, y), "No guesses yet. Type any word.", italic(30, 460), MUTED)
-        _text(img, (CX, y + 90), "Every guess gets a clue  A\u2013B", serif(24), INK)
-        _text(img, (CX, y + 132), "A = letters in common   \u00b7   B = of those, in the same slot", italic(22), DIM)
-        _text(img, (CX, y + 190), "e.g. vs WATER:   PLAY 1\u20130   \u00b7   WA 2\u20132", italic(22), DIM)
+        _text(img, (cx, y), "No guesses yet. Type any word.", italic(34, 460), MUTED)
+        _text(img, (cx, y + 90), "Every guess gets a clue  A\u2013B", serif(26), INK)
+        _text(img, (cx, y + 132), "A = letters in common   \u00b7   B = of those, in the same slot", italic(24), DIM)
+        _text(img, (cx, y + 190), "e.g. vs WATER:   PLAY 1\u20130   \u00b7   WA 2\u20132", italic(24), DIM)
     for i, r in enumerate(shown):
         top = first + i * pitch
-        cy = top + t / 2
-        name = _fit(r["player"], nf, G["name_w"] - 34)
+        row_cy = top + t / 2
+        name = _fit(r["player"], nf, G["name_w"] - 40)
         right = G["name_x"] + G["name_w"] - 6
-        name_cy = cy - (8 if r["kind"] == "call" else 0)
+        name_cy = row_cy - (10 if r["kind"] == "call" else 0)
         _text(img, (right, name_cy), name, nf, MUTED, "rm")
         nw = nf.getlength(name) / S
-        dx = right - nw - 15
-        ImageDraw.Draw(img).ellipse([(dx - 9) * S, (name_cy - 9) * S, (dx + 9) * S, (name_cy + 9) * S],
+        dx = right - nw - 18
+        ImageDraw.Draw(img).ellipse([(dx - dot) * S, (name_cy - dot) * S, (dx + dot) * S, (name_cy + dot) * S],
                                     fill=_hex(r["color"]))
         if r["kind"] == "call":
-            _tracked_right(img, right, cy + 16, "CALL", tagf, SEAL, 2.5)
+            _tracked_right(img, right, row_cy + 20, "CALL", tagf, SEAL, 2.5)
         for c in range(n):
             letter = r["word"][c] if c < len(r["word"]) else None
-            _tile(L, tbox(c, top), letter, lf)
-        _text(img, (G["clue_x"] + G["clue_w"] / 2, cy - 2), f"{r['a']}\u2013{r['b']}", cf, SEAL)
+            _tile(L, tbox(c, top), letter, lf, radius=rad)
+        _text(img, (G["clue_x"] + G["clue_w"] / 2, row_cy - 2), f"{r['a']}\u2013{r['b']}", cf, SEAL)
     img = L.flatten(img)
-    _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"))
+    _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"), cx=cx, tight=True)
     return _finish(img, path)
 
 
@@ -508,9 +552,12 @@ def warm() -> int:
     cache = renders_dir() / "_cache"
     cache.mkdir(parents=True, exist_ok=True)
     built = 0
-    for h in range(1080, MAX_PAPER_H + 1, 60):
-        path = cache / f"paper{PAPER_VERSION}-{W}x{h}.png"
+    jobs = [(MIN_H, W)]
+    for h in range(MIN_BOARD_H, MAX_PAPER_H + 1, 60):
+        jobs.append((h, BOARD_W))
+    for h, w in jobs:
+        path = cache / f"paper{PAPER_VERSION}-{w}x{h}.png"
         if not path.exists():
-            _make_paper(h).save(path, "PNG", compress_level=1)
+            _make_paper(h, w).save(path, "PNG", compress_level=1)
             built += 1
     return built

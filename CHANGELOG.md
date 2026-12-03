@@ -4,9 +4,9 @@ Newest first. Each entry starts with the VERSION it ships in. The first line of 
 
 ## 2026-12-03.2
 
-The board's letters are larger, a finished game waits for you to type new game, and you can pick the word length.
+The board is a wider card that fills the chat, a finished game waits for you to type new game, and you can pick the word length.
 
-- **Bigger tiles.** Same portrait notebook board as before (title, empty row at the top, names on the left, clues on the right), with larger tiles, letters, names and clues so they span more of the card.
+- **Wider board.** Same notebook style as before (title, empty row at the top, names on the left, clues on the right, paper and spine), on a wider card so it fills a phone chat bubble. Tiles, letters, names and clues are larger, and the clue numbers sit near the right edge. Height still follows how many guesses are on the board.
 - **No auto-start.** After a win or a cancel, Nota shows the result card and waits. Type `new game` to play again. A word typed in between gets a short nudge.
 - **Pick a length.** `new game 5` (or any length from 3 to 10) hides a word of that length; plain `new game` is still random. `new shared game 5` sets the room's length. A number outside 3 to 10 gets a short note naming the range.
 
