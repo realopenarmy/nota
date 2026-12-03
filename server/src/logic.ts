@@ -108,6 +108,15 @@ export function lengthError(lo: number, hi: number): string {
   return `Pick a length from ${lo} to ${hi}, or type new game for a random one.`;
 }
 
+/** Optional word length for create/start: omitted -> null, a valid n, or an error message. */
+export function parseWordLength(raw: unknown, words: string[]): { length: number | null; error?: string } {
+  if (raw == null || raw === "") return { length: null };
+  const n = typeof raw === "number" ? raw : Number(raw);
+  const [lo, hi] = lengthBounds(words);
+  if (!Number.isInteger(n) || n < lo || n > hi) return { length: null, error: lengthError(lo, hi) };
+  return { length: n };
+}
+
 export function pickSecret(words: string[], rand: () => number, avoid: Set<string> = new Set(), length?: number): string {
   const matches = (w: string, skip: Set<string>) => !skip.has(w) && (length == null || w.length === length);
   let pool = words.filter((w) => matches(w, avoid));

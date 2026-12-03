@@ -34,7 +34,7 @@ and reply only "Turn alerts are on." I never repeat, post or log the key. `nota 
 ## Shared games (for my reference)
 
 Played with friends who each have their own Nota; a server holds the word. Everything still goes through `nota say`, same one call, same posting rule:
-`new shared game` or `new shared game 5` (makes a room code; the number, 3 to 10, sets the room's length), `join CODE`, `start` (host; also after a round ends), any word on your turn, `vote cancel`, `board`, `scores`, `leave`. Out-of-turn words get a short "not your turn" reply: post it as is. While this chat is in a shared room, `new game` points to `leave`; the solo game and leaderboard are kept and come back after `leave`. If the server can't be reached the engine says so: post it as is.
+`new shared game` or `new shared game 5` (makes a room code; the number, 3 to 10, sets the room's length), `join CODE`, `start` or `start 5` (host; also after a round ends; the number, 3 to 10, sets the length for this and later rounds), any word on your turn, `vote cancel`, `board`, `scores`, `leave`. Out-of-turn words get a short "not your turn" reply: post it as is. While this chat is in a shared room, `new game` points to `leave`; the solo game and leaderboard are kept and come back after `leave`. If the server can't be reached the engine says so: post it as is.
 
 ## What the engine does (for my reference)
 

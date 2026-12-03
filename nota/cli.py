@@ -20,7 +20,7 @@ COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
 SAY_PATTERNS = [
     (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "shared_new"),
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
-    (re.compile(r"^\s*start(\s+game)?\s*[.!]*\s*$", re.I), "start"),
+    (re.compile(r"^\s*start(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "start"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
@@ -44,7 +44,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
     for rx, cmd in SAY_PATTERNS:
         m = rx.match(text)
         if m:
-            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new") else None
+            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new", "start") else None
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
@@ -76,7 +76,7 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
     if cmd == "shared_join":
         return shared.join(chat, player, word or "")
     if cmd == "start":
-        return shared.start(chat)
+        return shared.start(chat, length=word)
     if cmd == "leave":
         return shared.leave(chat)
     if cmd == "new":

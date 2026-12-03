@@ -54,7 +54,7 @@ Each friend plays from their own Nota, and everyone sees the same board.
 
     new shared game   you get a room code, like K7P3. Send it to your friends. new shared game 5 sets the room's length (3 to 10); plain new shared game is random.
     join K7P3         your friends type this to their own Nota (2 to 8 players).
-    start             the host starts when everyone's in.
+    start             the host starts when everyone's in. start 5 (or any length from 3 to 10) sets the length for this round and later ones; plain start keeps the room's current length.
     board             see the board and whose turn it is.
     leave             leave the room and go back to solo games.
 
@@ -63,7 +63,7 @@ Each friend plays from their own Nota, and everyone sees the same board.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
 - **Timer.** Each turn is 5 minutes. Then you get a "1 minute left" note, and after 6 minutes the turn passes to the next player.
 - **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then.
-- **Ending a round.** First right call wins 3 points per letter + 10. `vote cancel` ends the round when more than half of the players vote. The host types `start` for another round; the room keeps its own scores.
+- **Ending a round.** First right call wins 3 points per letter + 10. `vote cancel` ends the round when more than half of the players vote. The host types `start` for another round (or `start 5` for a 5-letter word); the room keeps its own scores. Friends can still join with `join CODE`.
 - Rooms close after 24 hours with no moves. The server only keeps display names, the board and the room's scores.
 
 ## Tips

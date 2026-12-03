@@ -63,6 +63,9 @@ def test_parse_shared_commands():
     assert cli.parse("join k7p3") == ("shared_join", "k7p3")
     assert cli.parse("join room K7P3") == ("shared_join", "K7P3")
     assert cli.parse("start") == ("start", None)
+    assert cli.parse("start 5") == ("start", "5")
+    assert cli.parse("start game 8") == ("start", "8")
+    assert cli.parse("Start 10!") == ("start", "10")
     assert cli.parse("leave game") == ("leave", None)
     assert cli.parse("shared")[0] == "bare"  # a lone word stays a word
 
@@ -191,6 +194,8 @@ def test_event_game_over_uses_server_result(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, last=last)})
     r = shared.event("main", ev("game_over", word="FAKE", winner="Mallory"))
     assert "Ben called it: PLANT! +25" in r["message"] and "Mallory" not in r["message"]
+    assert "Ana types start for another round (or start 5 for a 5-letter word)." in r["message"]
+    assert "Friends can join with join K7P3." in r["message"]
     assert r["renders"][0]["kind"] == "winner"
 
 
@@ -221,3 +226,41 @@ def test_cli_event_reads_stdin(fake, capsys, monkeypatch):
     cli.main(["event", "--chat", "main", "-"])
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "player_joined" and "O'Brien joined" in out["message"]
+
+
+def test_over_text_invites_friends_and_mentions_start_n():
+    last = {"status": "cancelled", "word": "STONE", "votes": 2, "players": 2, "guesses": 3,
+            "round": 1, "endedAt": 1}
+    st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
+    msg = shared._over_text(st)
+    assert msg == ("Vote passed (2 of 2). The word was STONE. "
+                   "Ana types start for another round (or start 5 for a 5-letter word). "
+                   "Friends can join with join K7P3.")
+    last = {"status": "won", "word": "PLANT", "winner": "Ben", "points": 25, "guesses": 7,
+            "votes": 0, "players": 2, "round": 1, "endedAt": 1}
+    st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
+    msg = shared._over_text(st)
+    assert msg.endswith("Ana types start for another round (or start 5 for a 5-letter word). "
+                        "Friends can join with join K7P3.")
+
+
+def test_start_n_is_sent_and_out_of_range_is_rejected(fake):
+    join_room(fake)
+    r = say("start 99")
+    assert r["status"] == "rejected"
+    assert r["message"] == "Pick a length from 3 to 10, or type new game for a random one."
+    assert not any(path.endswith("/start") for path, _ in fake.calls)
+
+    fake.replies["start"] = (200, {"ok": True, "status": "started",
+                                   "state": state(status="active", length=5, round=1)})
+    r = say("start 5")
+    assert r["status"] == "started" and "5 letters" in r["message"]
+    path, body = fake.calls[-1]
+    assert path == "/rooms/K7P3/start" and body["length"] == 5
+
+    fake.replies["start"] = (200, {"ok": True, "status": "started",
+                                   "state": state(status="active", length=6, round=2)})
+    r = say("start")
+    assert r["status"] == "started"
+    path, body = fake.calls[-1]
+    assert path == "/rooms/K7P3/start" and "length" not in body

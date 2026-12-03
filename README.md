@@ -11,7 +11,7 @@ Copyright (c) 2026 RealOpenArmy. All rights reserved. Source-available, **non-co
 
 ## Play with friends
 
-Each friend runs their own copy of the Nota bot. One types `new shared game` and gets a room code (like `K7P3`); the others type `join K7P3` to their own Nota; the host types `start`. Turns go in join order, host first, 5 minutes each (then a 1-minute warning, then the turn passes). On your turn, type words for clues; a full-length word is your call and ends your turn. Every Nota draws the same board from the server, with each player's colour dot and whose turn it is. With turn alerts on, the server wakes each player's Nota when it's their turn (see `PLAYBOOK.md`).
+Each friend runs their own copy of the Nota bot. One types `new shared game` and gets a room code (like `K7P3`); the others type `join K7P3` to their own Nota; the host types `start` (or `start 5` for a 5-letter word). Turns go in join order, host first, 5 minutes each (then a 1-minute warning, then the turn passes). On your turn, type words for clues; a full-length word is your call and ends your turn. Every Nota draws the same board from the server, with each player's colour dot and whose turn it is. With turn alerts on, the server wakes each player's Nota when it's their turn (see `PLAYBOOK.md`).
 
 ## Install
 
@@ -48,7 +48,7 @@ Every command prints one JSON line:
 What `say` does with a message:
 
 - `new game`, `vote cancel`, `board`, `scores`, `rules`, `help`: that command.
-- `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
+- `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` (or `start 5`) and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
 - While the chat is in a shared room, words, `vote cancel`, `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched.
 - One word, with or without trailing `.!?,`: a guess. An old `probe` or `call` prefix before the word is still accepted.
 - Anything else, or a lone word when no game is running, or lone chatter that is not a word (`lol`, `hahaha`): `ignored`.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CODE_ALPHABET, checkWord, cleanKey, cleanName, clue, isCode, nextSeat, pickSecret, randomCode,
-  uniqueName, validWebhookUrl, votesNeeded, winPoints, lengthBounds, lengthError,
+  uniqueName, validWebhookUrl, votesNeeded, winPoints, lengthBounds, lengthError, parseWordLength,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -77,4 +77,17 @@ test("secret pick can be fixed to one length", () => {
   assert.deepEqual(lengthBounds(words), [3, 9]);
   assert.match(lengthError(3, 10), /3 to 10/);
   for (let i = 0; i < 20; i++) assert.equal(pickSecret(words, Math.random, new Set(), 5).length, 5);
+});
+
+test("parseWordLength accepts a start/create length or returns the range error", () => {
+  const words = ["CAT", "PLANT", "CRANE", "STONE", "CHAMPIONS"];
+  assert.deepEqual(parseWordLength(undefined, words), { length: null });
+  assert.deepEqual(parseWordLength("", words), { length: null });
+  assert.deepEqual(parseWordLength(5, words), { length: 5 });
+  assert.deepEqual(parseWordLength("8", words), { length: 8 });
+  const bad = parseWordLength(99, words);
+  assert.equal(bad.length, null);
+  assert.equal(bad.error, lengthError(3, 9));
+  assert.match(bad.error!, /3 to 9/);
+  assert.equal(parseWordLength(2, words).error, lengthError(3, 9));
 });

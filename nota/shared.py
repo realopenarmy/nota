@@ -218,18 +218,28 @@ def _over_renders(st: dict) -> list[dict]:
         color = next((p["color"] for p in st["players"] if p["name"] == last["winner"]), "#FF573E")
         return [{"kind": "winner", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
                  "player": last["winner"], "color": color, "points": last["points"], "probes": last["guesses"],
-                 "players": last["players"], "hint": "host types start for another round"}]
+                 "players": last["players"], "hint": "host types start (or start 5) for another round"}]
     if last.get("status") == "cancelled":
         return [{"kind": "cancelled", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
                  "votes": last["votes"], "active": last["players"], "probes": last["guesses"],
-                 "note": "The host can type start for a new round.", "hint": "start  \u00b7  board  \u00b7  leave"}]
+                 "note": "The host can type start (or start 5) for a new round.", "hint": "start  \u00b7  board  \u00b7  leave"}]
     return []
+
+
+def _next_round_line(st: dict) -> str:
+    """Invite after a round: host can start again (optionally with a length), friends can still join."""
+    host, code = st.get("host"), st.get("code")
+    parts = []
+    if host:
+        parts.append(f"{host} types start for another round (or start 5 for a 5-letter word).")
+    if code:
+        parts.append(f"Friends can join with join {code}.")
+    return (" " + " ".join(parts)) if parts else ""
 
 
 def _over_text(st: dict) -> str:
     last = st.get("last") or {}
-    w, host = last.get("word"), st.get("host")
-    nxt = f" {host} types start for another round." if host else ""
+    w, nxt = last.get("word"), _next_round_line(st)
     if last.get("status") == "won":
         n = len(w)
         return (f"{last['winner']} called it: {w}! +{last['points']} points ({n}\u00d73 + {WIN_BONUS}). "
@@ -368,13 +378,17 @@ def status(chat: str) -> dict:
     return _state_res("board", st, _status_text(st))
 
 
-def start(chat: str) -> dict:
-    rec, body, alt = _act(chat, "start")
+def start(chat: str, length: int | str | None = None) -> dict:
+    from . import rules
+    n, err = rules.requested_length(length)
+    if err:
+        return _res("rejected", err)
+    rec, body, alt = _act(chat, "start", {"length": n} if n is not None else None)
     if body is None:
         return alt
     st = body["state"]
     s = body["status"]
-    if s in ("not_host", "need_players"):
+    if s in ("not_host", "need_players", "bad_length"):
         return _res("rejected", body["message"])
     if s == "game_active":
         return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
@@ -543,8 +557,8 @@ def event(chat: str, raw: str) -> dict:
 
 SHARED_RULES = """Shared games
 1. new shared game: you get a room code. new shared game 5 (or any length from 3 to 10) sets the room's length; plain new shared game is random. Friends type join CODE to their own Nota (2 to 8 players).
-2. The host types start. Turns go in join order, host first. After a round ends, the host types start again.
+2. The host types start (or start 5, any length from 3 to 10, for that length this round and later). Turns go in join order, host first. After a round ends, the host types start again.
 3. On your turn, type any real word up to the board's length for a clue A\u2013B (A = letters in common, B = of those, in the same slot). A word of the full length is your call and ends your turn. First right call wins (3 per letter + 10).
 4. Each turn is 5 minutes. Then a 1-minute warning, then the turn passes.
-5. vote cancel: more than half of the players ends the round and shows the word. The host types start for another round.
+5. vote cancel: more than half of the players ends the round and shows the word. The host types start for another round (or start 5 for a 5-letter word). Friends can still join with join CODE.
 Also: board, scores, leave."""

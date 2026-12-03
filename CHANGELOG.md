@@ -2,6 +2,13 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.3
+
+After a shared round, friends can join with the room code, and the host can pick the next word's length with start 5.
+
+- **Join after a round.** When a shared round ends, the result message includes the room code and how to start another: the host types `start` (or `start 5` for a 5-letter word), and friends can still `join CODE`.
+- **start N.** In a shared room the host can type `start 5` (any length from 3 to 10) to set the length for that round and later ones. Plain `start` keeps the room's current length (random if none). A number outside 3 to 10 gets the same short note as `new game 99`.
+
 ## 2026-12-03.2
 
 The board is a wider card that fills the chat, a finished game waits for you to type new game, and you can pick the word length.

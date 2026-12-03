@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
-  lengthBounds, lengthError, uniqueName, validWebhookUrl, votesNeeded, winPoints,
+  parseWordLength, uniqueName, validWebhookUrl, votesNeeded, winPoints,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -272,13 +272,9 @@ export class Room extends DurableObject<Env> {
     };
     const token = randHex(24);
     const p: Player = { id: randHex(6), name, tokenHash: await sha256(token), color: PALETTE[0], joinedAt: now, hook, skipsInRow: 0 };
-    let wordLength: number | null = null;
-    if (o.length != null) {
-      const n = Number(o.length);
-      const [lo, hi] = lengthBounds(secretWords());
-      if (!Number.isInteger(n) || n < lo || n > hi) return err(400, "bad_length", lengthError(lo, hi));
-      wordLength = n;
-    }
+    const parsed = parseWordLength(o.length, secretWords());
+    if (parsed.error) return err(400, "bad_length", parsed.error);
+    const wordLength = parsed.length;
     this.room = {
       code: o.code, createdAt: now, lastActive: now, host: p.id, players: [p], status: "lobby", round: 0,
       game: null, last: null, scores: {}, cfg, recent: [], forced: (t?.secrets ?? []).map(normalizeWord).filter((w) => /^[A-Z]{3,10}$/.test(w)), seq: 0,
@@ -325,13 +321,16 @@ export class Room extends DurableObject<Env> {
     return this.ok(me, "webhook_saved");
   }
 
-  async start(token: unknown): Promise<Reply> {
+  async start(token: unknown, length?: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
     const r = this.room!;
     if (r.status === "active") return this.ok(me, "game_active");
     if (r.host !== me.id) return { http: 403, body: { ok: false, status: "not_host", message: `Only the host (${this.name(r.host)}) can start.`, state: this.view(me) } };
     if (r.players.length < MIN_PLAYERS) return { http: 409, body: { ok: false, status: "need_players", message: `Need at least ${MIN_PLAYERS} players. Share the code ${r.code}.`, state: this.view(me) } };
+    const parsed = parseWordLength(length, secretWords());
+    if (parsed.error) return err(400, "bad_length", parsed.error);
+    if (parsed.length != null) r.wordLength = parsed.length;
     const now = Date.now();
     const secret = r.forced.length
       ? r.forced.shift()!
