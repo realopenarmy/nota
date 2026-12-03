@@ -95,8 +95,23 @@ export function checkWord(word: string, length: number, blob: string): string | 
   return null;
 }
 
-export function pickSecret(words: string[], rand: () => number, avoid: Set<string> = new Set()): string {
-  let pool = words.filter((w) => !avoid.has(w));
+export function lengthBounds(words: string[]): [number, number] {
+  let lo = Infinity, hi = 0;
+  for (const w of words) {
+    if (w.length < lo) lo = w.length;
+    if (w.length > hi) hi = w.length;
+  }
+  return [lo, hi];
+}
+
+export function lengthError(lo: number, hi: number): string {
+  return `Pick a length from ${lo} to ${hi}, or type new game for a random one.`;
+}
+
+export function pickSecret(words: string[], rand: () => number, avoid: Set<string> = new Set(), length?: number): string {
+  const matches = (w: string, skip: Set<string>) => !skip.has(w) && (length == null || w.length === length);
+  let pool = words.filter((w) => matches(w, avoid));
+  if (!pool.length) pool = words.filter((w) => matches(w, new Set()));
   if (!pool.length) pool = words;
   let total = 0;
   for (const w of pool) total += LENGTH_WEIGHTS[w.length] ?? 0.2;

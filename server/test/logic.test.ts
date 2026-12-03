@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CODE_ALPHABET, checkWord, cleanKey, cleanName, clue, isCode, nextSeat, pickSecret, randomCode,
-  uniqueName, validWebhookUrl, votesNeeded, winPoints,
+  uniqueName, validWebhookUrl, votesNeeded, winPoints, lengthBounds, lengthError,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -70,4 +70,11 @@ test("secret pick avoids recent words when it can", () => {
   const words = ["PLANT", "CRANE", "STONE"];
   for (let i = 0; i < 20; i++) assert.notEqual(pickSecret(words, Math.random, new Set(["PLANT", "CRANE"])), "PLANT");
   assert.ok(words.includes(pickSecret(words, Math.random, new Set(words))));
+});
+
+test("secret pick can be fixed to one length", () => {
+  const words = ["CAT", "PLANT", "CRANE", "STONE", "CHAMPIONS"];
+  assert.deepEqual(lengthBounds(words), [3, 9]);
+  assert.match(lengthError(3, 10), /3 to 10/);
+  for (let i = 0; i < 20; i++) assert.equal(pickSecret(words, Math.random, new Set(), 5).length, 5);
 });

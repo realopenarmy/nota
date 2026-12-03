@@ -58,3 +58,18 @@ def test_pick_secret_avoids_recent():
     rng = random.Random(1)
     avoid = set(rules.secret_words()[:-1])
     assert rules.pick_secret(rng, avoid) == rules.secret_words()[-1]
+
+
+def test_secret_lengths_are_3_to_10():
+    assert rules.secret_lengths() == tuple(range(3, 11))
+    assert rules.length_bounds() == (3, 10)
+    assert rules.requested_length(None) == (None, None)
+    assert rules.requested_length(5) == (5, None)
+    n, err = rules.requested_length(11)
+    assert n is None and "3 to 10" in err
+
+
+def test_pick_secret_of_given_length():
+    rng = random.Random(3)
+    picks = [rules.pick_secret(rng, length=5) for _ in range(40)]
+    assert all(len(w) == 5 and w in rules.secret_words() for w in picks)

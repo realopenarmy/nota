@@ -75,6 +75,7 @@ export default {
         const code = randomCode(randInt);
         const r = await (env.ROOMS.getByName(code) as unknown as Room).create({
           code, name, hook: body.webhook, key: body.key,
+          length: body.length != null && body.length !== "" ? Number(body.length) : null,
           test: t ? {
             turn_s: Number(t.turn_s) || undefined, grace_s: Number(t.grace_s) || undefined,
             idle_s: Number(t.idle_s) || undefined,

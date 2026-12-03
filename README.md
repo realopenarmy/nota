@@ -77,7 +77,7 @@ Turn alerts: the player's Nota registers its webhook (URL + optional sender key)
 
 ## Speed
 
-A guess is one cold `python` process: about 0.20 to 0.45 s end to end, and a message that needs no picture (chatter, `scores`, a rejection) about 0.03 s. `tools/bench.py` measures it. Where the time goes: Python start and imports (about 30 ms), state lock, read and write (about 5 ms), word check (about 2 ms), board drawing (about 150 to 300 ms), JPEG write (about 10 ms). The board paper is pre-drawn per size in `renders/_cache/` (`nota warm`, about 10 s once); if it is missing it is drawn on first use (about 0.4 s extra, once per size). Boards are 1600 px wide and cropped to the guesses on them, so they stay readable in a phone chat.
+A guess is one cold `python` process: about 0.25 to 0.35 s end to end, and a message that needs no picture (chatter, `scores`, a rejection) about 0.03 s. `tools/bench.py` measures it. Where the time goes: Python start and imports (about 30 ms), state lock, read and write (about 5 ms), word check (about 2 ms), board drawing (about 150 to 300 ms, more rows means a taller picture), JPEG write (about 10 ms). The board paper is pre-drawn per height in `renders/_cache/` (`nota warm`); if it is missing it is drawn on first use (about 0.4 s extra, once per height).
 
 ## Layout
 

@@ -54,7 +54,7 @@ def main():
     assert r["status"] == "vote_recorded" and r["needed"] == 2
     r = say("vote", "@sam", "vote cancel", 740)
     assert r["status"] == "cancelled" and r["word"] == "GARDEN"
-    # 3. long game: 9 letters, 15 guesses -> board shows the latest rows (older ones are noted)
+    # 3. long game: 9 letters, 15 guesses -> board shows the last 12
     say("long", "@ana", "new game", 0)
     words = ["cat", "dog", "map", "chip", "camp", "champ", "pianos", "onions", "scoops", "champion",
              "machine", "sponsor", "mansion", "chimps", "phonics"]

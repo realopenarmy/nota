@@ -117,12 +117,12 @@ def test_vote_majority_of_active_players():
     assert r["status"] == "vote_recorded" and r["votes"] == 1 and "already voted" in r["message"]
     r = game.vote(st, "@b", T0 + 20, secret="CAT")
     assert r["status"] == "cancelled" and r["word"] == "PLANET"
-    assert st["game"]["secret"] == "CAT" and st["game"]["status"] == "active"
-    assert st["game"]["votes"] == {}  # votes reset
+    assert st["game"]["secret"] == "PLANET" and st["game"]["status"] == "cancelled"
     assert st["history"][-1]["status"] == "cancelled"
     assert st["leaderboard"] == {}
-    kinds = [s["kind"] for s in r["renders"]]
-    assert kinds == ["cancelled", "board"]
+    assert [s["kind"] for s in r["renders"]] == ["cancelled"]
+    assert "Type `new game` to play again." in r["message"]
+    assert game.active_game(st) is None
 
 
 def test_inactive_players_drop_out_of_vote():
@@ -180,3 +180,30 @@ def test_secret_never_leaks_while_active():
     msgs = [game.guess(st, "@a", w, T0)["message"] for w in ("stone", "planer", "planets")]
     msgs += [game.board(st)["message"], game.new_game(st, "@a", T0)["message"], game.vote(st, "@zz", T0)["message"]]
     assert not any("PLANET " in m or m.endswith("PLANET") or "PLANET." in m for m in msgs)
+
+
+def test_cancel_does_not_start_a_new_game():
+    st = started()
+    game.guess(st, "@a", "stone", T0)
+    r = game.vote(st, "@a", T0 + 5)
+    assert r["status"] == "cancelled"
+    assert r["message"] == "Vote passed (1 of 1). The word was PLANET. Type `new game` to play again."
+    assert r["renders"][0]["kind"] == "cancelled" and len(r["renders"]) == 1
+    assert st["game"]["status"] == "cancelled"
+    assert game.guess(st, "@a", "cane", T0 + 6)["status"] == "no_game"
+    r = game.new_game(st, "@a", T0 + 7, secret="CAT")
+    assert r["status"] == "started" and st["game"]["secret"] == "CAT"
+
+
+def test_new_game_length():
+    st = empty_chat("c")
+    r = game.new_game(st, "@a", T0, length=5)
+    assert r["status"] == "started" and r["length"] == 5 and len(st["game"]["secret"]) == 5
+    st = empty_chat("d")
+    r = game.new_game(st, "@a", T0, length=11)
+    assert r["status"] == "rejected" and r["renders"] == []
+    assert r["message"] == "Pick a length from 3 to 10, or type new game for a random one."
+    r = game.new_game(st, "@a", T0, length=2)
+    assert r["status"] == "rejected" and "3 to 10" in r["message"]
+    r = game.new_game(st, "@a", T0, length="6")
+    assert r["status"] == "started" and r["length"] == 6

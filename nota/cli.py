@@ -18,11 +18,11 @@ from .store import chat_key, locked_chat
 
 COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
 SAY_PATTERNS = [
-    (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)\s*[.!]*\s*$", re.I), "shared_new"),
+    (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "shared_new"),
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
     (re.compile(r"^\s*start(\s+game)?\s*[.!]*\s*$", re.I), "start"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
-    (re.compile(r"^\s*new(\s+game)?\s*[.!]*\s*$", re.I), "new"),
+    (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
     (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board"),
     (re.compile(r"^\s*(scores?|leaderboard)\s*[?.!]*\s*$", re.I), "scores"),
@@ -44,7 +44,8 @@ def parse(text: str) -> tuple[str, str | None] | None:
     for rx, cmd in SAY_PATTERNS:
         m = rx.match(text)
         if m:
-            return cmd, (m.group(1) if cmd == "shared_join" else None)
+            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new") else None
+            return cmd, extra
     m = PREFIXED.match(text)
     if m:
         return "guess", m.group(1)
@@ -71,7 +72,7 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
     if cmd in ("shared_new", "shared_join") and not player:
         raise SystemExit("--player is required")
     if cmd == "shared_new":
-        return shared.create(chat, player)
+        return shared.create(chat, player, length=word)
     if cmd == "shared_join":
         return shared.join(chat, player, word or "")
     if cmd == "start":
@@ -145,13 +146,21 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                 res = dict(seen[msg_id], duplicate=True)
             else:
                 if cmd == "bare":
-                    if not game.active_game(st) or (not rules.is_word(word or "") and (word or "").lower() in CHATTER):
+                    chatter = not rules.is_word(word or "") and (word or "").lower() in CHATTER
+                    if chatter:
+                        return {"status": "ignored", "message": "", "images": [], "image": None}
+                    if not game.active_game(st):
+                        if st.get("game") or st.get("history"):
+                            res = game.no_game()
+                            if msg_id:
+                                seen[msg_id] = res
+                            return finish(res, chat, "bare")
                         return {"status": "ignored", "message": "", "images": [], "image": None}
                     cmd = "guess"
                 if cmd in ("new", "guess", "vote", "bare") and not player:
                     raise SystemExit(f"--player is required for {cmd}")
                 if cmd == "new":
-                    res = game.new_game(st, player, t, rng, secret)
+                    res = game.new_game(st, player, t, rng, secret, length=word)
                 elif cmd == "guess":
                     res = game.guess(st, player, word or "", t)
                 elif cmd == "vote":
@@ -187,6 +196,8 @@ def main(argv=None) -> int:
         common(sp)
         sp.add_argument("--secret", help=argparse.SUPPRESS)  # tests only
         sp.add_argument("--seed", type=int, help=argparse.SUPPRESS)
+        if name == "new":
+            sp.add_argument("--length", type=int, help="secret word length, 3-10")
         if name == "vote":
             sp.add_argument("what", nargs="?", default="cancel")
     for name in ("guess", "probe", "call"):  # probe/call: old names, same thing
@@ -256,8 +267,9 @@ def main(argv=None) -> int:
             cmd, word = parsed
             out = run(cmd, a.chat, a.player, word, a.now, a.msg)
     else:
-        out = run(a.cmd, a.chat, getattr(a, "player", None), getattr(a, "word", None), a.now, a.msg,
-                  getattr(a, "secret", None), getattr(a, "seed", None))
+        out = run(a.cmd, a.chat, getattr(a, "player", None),
+                  getattr(a, "length", None) if a.cmd == "new" else getattr(a, "word", None),
+                  a.now, a.msg, getattr(a, "secret", None), getattr(a, "seed", None))
     print(json.dumps(out, ensure_ascii=False))
     return 0
 

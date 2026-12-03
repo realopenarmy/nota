@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
-  uniqueName, validWebhookUrl, votesNeeded, winPoints,
+  lengthBounds, lengthError, uniqueName, validWebhookUrl, votesNeeded, winPoints,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -38,12 +38,14 @@ interface RoomState {
   status: "lobby" | "active" | "over"; round: number; game: Game | null; last: Last | null;
   scores: Record<string, { points: number; wins: number }>; cfg: typeof DEFAULTS;
   recent: string[]; forced: string[]; seq: number;
+  wordLength: number | null;
 }
 export interface Reply { http: number; body: Record<string, unknown> }
 interface Outgoing { to: Player; event: Record<string, unknown> }
 
 export interface CreateOpts {
   code: string; name: string; hook?: unknown; key?: unknown;
+  length?: number | null;
   test?: { turn_s?: number; grace_s?: number; idle_s?: number; secrets?: string[] } | null;
 }
 
@@ -270,9 +272,17 @@ export class Room extends DurableObject<Env> {
     };
     const token = randHex(24);
     const p: Player = { id: randHex(6), name, tokenHash: await sha256(token), color: PALETTE[0], joinedAt: now, hook, skipsInRow: 0 };
+    let wordLength: number | null = null;
+    if (o.length != null) {
+      const n = Number(o.length);
+      const [lo, hi] = lengthBounds(secretWords());
+      if (!Number.isInteger(n) || n < lo || n > hi) return err(400, "bad_length", lengthError(lo, hi));
+      wordLength = n;
+    }
     this.room = {
       code: o.code, createdAt: now, lastActive: now, host: p.id, players: [p], status: "lobby", round: 0,
       game: null, last: null, scores: {}, cfg, recent: [], forced: (t?.secrets ?? []).map(normalizeWord).filter((w) => /^[A-Z]{3,10}$/.test(w)), seq: 0,
+      wordLength,
     };
     await this.save();
     return { http: 201, body: { ok: true, status: "created", code: o.code, token, state: this.view(p) } };
@@ -325,7 +335,7 @@ export class Room extends DurableObject<Env> {
     const now = Date.now();
     const secret = r.forced.length
       ? r.forced.shift()!
-      : pickSecret(secretWords(), rand01, new Set(r.recent)).toUpperCase();
+      : pickSecret(secretWords(), rand01, new Set(r.recent), r.wordLength ?? undefined).toUpperCase();
     r.recent = [...r.recent, secret].slice(-RECENT_SECRETS);
     r.round += 1;
     r.status = "active";

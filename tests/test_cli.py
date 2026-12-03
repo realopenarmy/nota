@@ -15,6 +15,11 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_parse():
     assert parse("new game") == ("new", None)
     assert parse("New Game!") == ("new", None)
+    assert parse("new game 5") == ("new", "5")
+    assert parse("new 8") == ("new", "8")
+    assert parse("new shared game") == ("shared_new", None)
+    assert parse("new shared game 6") == ("shared_new", "6")
+    assert parse("new shared 4") == ("shared_new", "4")
     assert parse("vote cancel") == ("vote", None)
     assert parse("scores") == ("scores", None)
     assert parse("rules") == ("rules", None) and parse("help") == ("rules", None)
@@ -126,10 +131,8 @@ def test_cli_subprocess_json_and_images(tmp_path):
     assert "probe" not in r["message"].lower()
     r = nota("say", "--chat", "k", "--player", "@a", "--now", "2", "stone")
     assert r["message"] == "@a \u00b7 STONE 3\u20132"
-    from nota import render as nota_render
     with Image.open(r["image"]) as im:
-        assert im.size[0] == nota_render.BOARD_W
-        assert nota_render.MIN_BOARD_H <= im.size[1] <= nota_render.MAX_PAPER_H
+        assert im.size[0] == 1080 and im.size[1] >= 1080
     assert nota("say", "--chat", "k", "--player", "@a", "good luck all")["status"] == "ignored"
     assert nota("rules")["message"].startswith("Nota rules")
     assert "probe" not in nota("rules")["message"].lower()
@@ -144,3 +147,21 @@ def test_no_probe_keyword_in_player_facing_files():
     from nota import render
     import inspect
     assert "probe WORD" not in inspect.getsource(render)
+
+
+def test_idle_word_after_a_game_hints_to_start_one():
+    cli.run("new", "idle", "@a", now=1, secret="CAT")
+    assert say("idle", "@a", "lol", 2)["status"] == "ignored"  # no game has ended yet; chatter
+    cli.run("guess", "idle", "@a", "cat", now=3)
+    r = say("idle", "@a", "dog", 4)
+    assert r["status"] == "no_game" and "Type `new game` to start one." in r["message"]
+    assert say("idle", "@a", "lol", 5)["status"] == "ignored"
+    r = say("idle", "@a", "new game 5", 6)
+    assert r["status"] == "started" and r["length"] == 5
+
+
+def test_say_new_game_rejects_bad_length():
+    r = say("len", "@a", "new game 11", 1)
+    assert r["status"] == "rejected" and "3 to 10" in r["message"] and not r["image"]
+    r = say("len", "@a", "new game 3", 2)
+    assert r["status"] == "started" and r["length"] == 3

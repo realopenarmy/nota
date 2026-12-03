@@ -34,11 +34,11 @@ and reply only "Turn alerts are on." I never repeat, post or log the key. `nota 
 ## Shared games (for my reference)
 
 Played with friends who each have their own Nota; a server holds the word. Everything still goes through `nota say`, same one call, same posting rule:
-`new shared game` (makes a room code), `join CODE`, `start` (host), any word on your turn, `vote cancel`, `board`, `scores`, `leave`. Out-of-turn words get a short "not your turn" reply: post it as is. While this chat is in a shared room, `new game` points to `leave`; the solo game and leaderboard are kept and come back after `leave`. If the server can't be reached the engine says so: post it as is.
+`new shared game` or `new shared game 5` (makes a room code; the number, 3 to 10, sets the room's length), `join CODE`, `start` (host; also after a round ends), any word on your turn, `vote cancel`, `board`, `scores`, `leave`. Out-of-turn words get a short "not your turn" reply: post it as is. While this chat is in a shared room, `new game` points to `leave`; the solo game and leaderboard are kept and come back after `leave`. If the server can't be reached the engine says so: post it as is.
 
 ## What the engine does (for my reference)
 
-`new game`, `vote cancel`, `board`, `scores`, `rules`/`help`, or a single word. A word up to the board length gets a clue A–B; a word of the full length is a call and wins if right. Rejections (not a word, too long) come back as a short `message` with no image: post it as is. A repeated message id comes back `duplicate`: don't post it twice.
+`new game` or `new game 5` (3 to 10 letters; plain `new game` is a random length), `vote cancel`, `board`, `scores`, `rules`/`help`, or a single word. After a win or a cancel the engine returns the result card and tells them to type `new game`; post that as is, and do not expect a new board until they start one. A word up to the board length gets a clue A–B; a word of the full length is a call and wins if right. Rejections (not a word, too long) come back as a short `message` with no image: post it as is. A repeated message id comes back `duplicate`: don't post it twice.
 
 ## Rules
 

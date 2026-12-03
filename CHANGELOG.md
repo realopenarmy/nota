@@ -4,11 +4,11 @@ Newest first. Each entry starts with the VERSION it ships in. The first line of 
 
 ## 2026-12-03.2
 
-The board is now a wider, shorter card with bigger letters, so you can read it in the chat without tapping the picture.
+The board's letters are larger, a finished game waits for you to type new game, and you can pick the word length.
 
-- **Wider card.** Boards are 1600 px across and cropped to the guesses on them (near-square once a few rows are down, landscape at the start), so a phone chat can show them at the bubble's full width. Tiles, letters, player names and the A–B clue are much larger. The empty slots at the top are gone; the header and footer are tighter. If a game runs long, the latest 8 guesses stay on the board and older ones are noted above.
-- Shared-game boards use the same layout, with the player list and whose turn it is in the header.
-- Winner and cancelled cards are unchanged. Paper is still pre-drawn by `nota warm`. A guess still lands in about 0.3 s (a little more once the board is full).
+- **Bigger tiles.** Same portrait notebook board as before (title, empty row at the top, names on the left, clues on the right), with larger tiles, letters, names and clues so they span more of the card.
+- **No auto-start.** After a win or a cancel, Nota shows the result card and waits. Type `new game` to play again. A word typed in between gets a short nudge.
+- **Pick a length.** `new game 5` (or any length from 3 to 10) hides a word of that length; plain `new game` is still random. `new shared game 5` sets the room's length. A number outside 3 to 10 gets a short note naming the range.
 
 ## 2026-12-03.1
 

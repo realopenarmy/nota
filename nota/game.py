@@ -79,18 +79,21 @@ def status_line(game: dict) -> str:
 # ---------- commands ----------
 
 def new_game(state: dict, player: str, now: float, rng: random.Random | None = None,
-             secret: str | None = None) -> dict:
+             secret: str | None = None, length: int | str | None = None) -> dict:
     g = active_game(state)
     if g:
         return {"status": "game_active",
                 "message": f"A game is going: {status_line(g)}. Keep guessing, or type vote cancel.",
                 "renders": [board_spec(state, g)]}
-    return _start(state, player, now, rng, secret, prefix="New game!")
+    n, err = rules.requested_length(length)
+    if err:
+        return {"status": "rejected", "message": err, "renders": []}
+    return _start(state, player, now, rng, secret, prefix="New game!", length=n)
 
 
-def _start(state, player, now, rng, secret, prefix) -> dict:
+def _start(state, player, now, rng, secret, prefix, length: int | None = None) -> dict:
     recent = {h["secret"] for h in state["history"][-RECENT_SECRETS:]}
-    word = rules.normalize(secret) if secret else rules.pick_secret(rng, recent)
+    word = rules.normalize(secret) if secret else rules.pick_secret(rng, recent, length=length)
     state["game_seq"] = state.get("game_seq", 0) + 1
     game = {"id": f"g{state['game_seq']}", "secret": word, "status": "active", "started_at": now,
             "started_by": player, "probes": [], "activity": {}, "votes": {}}
@@ -101,8 +104,8 @@ def _start(state, player, now, rng, secret, prefix) -> dict:
     return {"status": "started", "message": msg, "length": n, "renders": [board_spec(state, game)]}
 
 
-def _no_game() -> dict:
-    return {"status": "no_game", "message": "No game right now. Type new game to start one.", "renders": []}
+def no_game() -> dict:
+    return {"status": "no_game", "message": "No game right now. Type `new game` to start one.", "renders": []}
 
 
 def _check_word(word: str, n: int) -> str | None:
@@ -120,7 +123,7 @@ def guess(state: dict, player: str, raw: str, now: float, kind: str | None = Non
     `kind` is accepted for old callers and ignored: the word's length decides."""
     g = active_game(state)
     if not g:
-        return _no_game()
+        return no_game()
     word = rules.normalize(raw)
     secret = g["secret"]
     err = _check_word(word, len(secret))
@@ -163,7 +166,7 @@ def _win(state, g, player, word, now) -> dict:
     _archive(state, g)
     players = len(participants(g))
     msg = (f"{player} called it: {word}! +{points} points ({n}\u00d73 + 10). "
-           f"Found after {guesses} guess{'es' if guesses != 1 else ''}. Type new game to play again.")
+           f"Found after {guesses} guess{'es' if guesses != 1 else ''}. Type `new game` to play again.")
     spec = {"kind": "winner", "game": g["id"], "word": word, "player": player,
             "color": state["colors"][player], "points": points, "probes": guesses, "players": players}
     return {"status": "won", "message": msg, "word": word, "winner": player, "points": points,
@@ -181,7 +184,7 @@ def vote(state: dict, player: str, now: float, rng: random.Random | None = None,
          secret: str | None = None) -> dict:
     g = active_game(state)
     if not g:
-        return _no_game()
+        return no_game()
     if player not in participants(g):
         return {"status": "rejected",
                 "message": "Only players in this game can vote. Make a guess first.", "renders": []}
@@ -199,11 +202,11 @@ def vote(state: dict, player: str, now: float, rng: random.Random | None = None,
     _archive(state, g)
     probes = len(g["probes"])
     card = {"kind": "cancelled", "game": g["id"], "word": word, "votes": votes, "active": act,
-            "probes": probes}
-    new = _start(state, player, now, rng, secret, prefix="New game:")
-    msg = f"Vote passed ({votes} of {act}). The word was {word}. {new['message']}"
+            "probes": probes, "note": "Type new game to play again.",
+            "hint": "type new game to play again"}
+    msg = f"Vote passed ({votes} of {act}). The word was {word}. Type `new game` to play again."
     return {"status": "cancelled", "message": msg, "word": word, "votes": votes, "needed": needed,
-            "active": act, "length": new["length"], "renders": [card] + new["renders"]}
+            "active": act, "renders": [card]}
 
 
 def board(state: dict) -> dict:
@@ -214,7 +217,7 @@ def board(state: dict) -> dict:
         if last:
             how = f"won by {last['winner']}" if last["status"] == "won" else "cancelled by vote"
             tail = f" Last word was {last['secret']}, {how}."
-        return {"status": "no_game", "message": f"No game right now.{tail} Type new game to start one.",
+        return {"status": "no_game", "message": f"No game right now.{tail} Type `new game` to start one.",
                 "renders": []}
     return {"status": "board", "message": f"{status_line(g)}.", "renders": [board_spec(state, g)]}
 
@@ -232,12 +235,12 @@ def scores(state: dict) -> dict:
 
 
 RULES_TEXT = """Nota rules
-1. new game: Nota hides a real word. The board shows one slot per letter.
+1. new game: Nota hides a real word. The board shows one slot per letter. new game 5 (or any length from 3 to 10) picks that length; plain new game is random.
 2. Just type a word: any real word up to that length (shorter is fine). Free and unlimited.
 3. Every guess gets a clue A\u2013B. A = letters in common (repeats count once per copy). B = how many of those sit in the same slot, counting from the left.
 4. A word of the full length is a call. Wrong calls just get a clue. First right call wins.
 5. Points for the winner: 3 per letter + 10.
-6. vote cancel: if more than half of the active players (played in the last 10 min) vote, the word is shown and a new game starts.
+6. vote cancel: if more than half of the active players (played in the last 10 min) vote, the word is shown. Type new game to play again.
 Also: board, scores, rules."""
 
 

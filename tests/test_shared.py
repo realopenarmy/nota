@@ -59,6 +59,7 @@ def join_room(fake):
 def test_parse_shared_commands():
     assert cli.parse("new shared game") == ("shared_new", None)
     assert cli.parse("Shared game!") == ("shared_new", None)
+    assert cli.parse("new shared game 7") == ("shared_new", "7")
     assert cli.parse("join k7p3") == ("shared_join", "k7p3")
     assert cli.parse("join room K7P3") == ("shared_join", "K7P3")
     assert cli.parse("start") == ("start", None)

@@ -6,7 +6,7 @@ Nota hides a real English word. The board shows one slot per letter, so you alwa
 
 Just type a word. That's it.
 
-    new game        start a game (only when none is going)
+    new game        start a game (only when none is going). new game 5 picks a 5-letter word; 3 to 10 are allowed. Plain new game is a random length.
     <any word>      type a real word, no keyword needed. Shorter than the board is fine. Free, unlimited.
     vote cancel     vote to give up on this word
     board           show the board again
@@ -46,13 +46,13 @@ The first player to call the word wins **3 points per letter + 10** (a 6-letter 
 
 ## Cancelling
 
-Stuck? Type `vote cancel`. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word and starts a new one, no winner.
+Stuck? Type `vote cancel`. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word, no winner. Type `new game` to play again.
 
 ## Play with friends (shared game)
 
 Each friend plays from their own Nota, and everyone sees the same board.
 
-    new shared game   you get a room code, like K7P3. Send it to your friends.
+    new shared game   you get a room code, like K7P3. Send it to your friends. new shared game 5 sets the room's length (3 to 10); plain new shared game is random.
     join K7P3         your friends type this to their own Nota (2 to 8 players).
     start             the host starts when everyone's in.
     board             see the board and whose turn it is.
@@ -68,7 +68,6 @@ Each friend plays from their own Nota, and everyone sees the same board.
 
 ## Tips
 
-- The board is a wide card, so the letters are readable in the chat without opening the picture.
 - Short words are great for testing a few letters at a time: `at`.
 - Compare two guesses that differ by one letter to find out about that letter.
 - Calls are free too, so call as soon as you're fairly sure.

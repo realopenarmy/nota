@@ -281,19 +281,27 @@ def _gone(rec: dict, payload: dict) -> dict:
                                "or you were removed). Type new game to play solo, or new shared game.")
 
 
-def create(chat: str, player: str) -> dict:
+def create(chat: str, player: str, length: int | str | None = None) -> dict:
+    from . import rules
+    n, err = rules.requested_length(length)
+    if err:
+        return _res("rejected", err)
     with membership(chat) as rec:
         if rec.get("room"):
             return _res("in_room", f"You're already in shared game {rec['room']}. Type leave first to start another.")
         th, tb = _test_fields()
-        code, body = call("/rooms", {"name": player, **_hook_fields(), **tb}, retry=False, extra_headers=th)
+        payload = {"name": player, **_hook_fields(), **tb}
+        if n is not None:
+            payload["length"] = n
+        code, body = call("/rooms", payload, retry=False, extra_headers=th)
         if code >= 400:
             return _res("rejected", body.get("message", "The server said no."))
         st = body["state"]
         rec.update(room=body["code"], token=body["token"], name=st["you"], server=server_url(), seen=[],
                    joined_at=time.time())
     alert = "" if load_webhook() else " (Turn alerts are off on this Nota, so type board to check on the game.)"
-    msg = (f"Shared game {body['code']} is open. Friends type join {body['code']} to their own Nota. "
+    length_note = f" Words will be {n} letters." if n else ""
+    msg = (f"Shared game {body['code']} is open.{length_note} Friends type join {body['code']} to their own Nota. "
            f"Type start when everyone's in (2 to {st['limits']['max_players']} players). You go first.{alert}")
     return _res("shared_created", msg, room=body["code"])
 
@@ -385,7 +393,9 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
     if s == "not_your_turn":
         return _res("not_your_turn", f"Not your turn yet, {me}. It's {body['turn']}'s ({_left(st)}).")
     if s == "no_game":
-        return _res("ignored", "") if bare else _res("no_game", _status_text(st))
+        if bare and st.get("status") != "over":
+            return _res("ignored", "")
+        return _res("no_game", _status_text(st))
     if s == "rejected":
         return _res("rejected", body["message"])
     if s == "repeat":
@@ -406,6 +416,8 @@ def vote(chat: str) -> dict:
     st = body["state"]
     s = body["status"]
     if s == "no_game":
+        if bare and st.get("status") != "over":
+            return _res("ignored", "")
         return _res("no_game", _status_text(st))
     if s == "vote_recorded":
         lead = f"{st['you']} already voted" if body.get("already") else f"{st['you']} votes to cancel"
@@ -530,9 +542,9 @@ def event(chat: str, raw: str) -> dict:
 
 
 SHARED_RULES = """Shared games
-1. new shared game: you get a room code. Friends type join CODE to their own Nota (2 to 8 players).
-2. The host types start. Turns go in join order, host first.
+1. new shared game: you get a room code. new shared game 5 (or any length from 3 to 10) sets the room's length; plain new shared game is random. Friends type join CODE to their own Nota (2 to 8 players).
+2. The host types start. Turns go in join order, host first. After a round ends, the host types start again.
 3. On your turn, type any real word up to the board's length for a clue A\u2013B (A = letters in common, B = of those, in the same slot). A word of the full length is your call and ends your turn. First right call wins (3 per letter + 10).
 4. Each turn is 5 minutes. Then a 1-minute warning, then the turn passes.
-5. vote cancel: more than half of the players ends the round and shows the word.
+5. vote cancel: more than half of the players ends the round and shows the word. The host types start for another round.
 Also: board, scores, leave."""
