@@ -1,0 +1,471 @@
+// One Durable Object per room. Holds the secret word, the turn order, timers (alarm) and webhooks.
+import { DurableObject } from "cloudflare:workers";
+import {
+  MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
+  uniqueName, validWebhookUrl, votesNeeded, winPoints,
+} from "./logic";
+import { secretWords, validBlob } from "./words";
+
+export interface Env {
+  ROOMS: DurableObjectNamespace<Room>;
+  TEST_KEY?: string;
+  ALLOW_HTTP_HOOKS?: string; // local dev only
+  IP_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
+}
+
+export const DEFAULTS = { turnMs: 5 * 60_000, graceMs: 60_000, idleMs: 24 * 3600_000 };
+const RATE_PER_MIN = 30;
+const RECENT_SECRETS = 200;
+const WEBHOOK_TIMEOUT_MS = 5000;
+
+type Kind = "probe" | "call";
+interface Hook { url: string; key: string | null }
+interface Player {
+  id: string; name: string; tokenHash: string; color: string; joinedAt: number;
+  hook: Hook | null; skipsInRow: number;
+}
+interface Row { player: string; word: string; a: number; b: number; kind: Kind; t: number }
+interface Game {
+  secret: string; startedAt: number; rows: Row[]; turn: string; turnStart: number; deadline: number;
+  skipAt: number; nudged: boolean; turnSeq: number; votes: string[]; skipsInRow: number;
+}
+interface Last {
+  status: "won" | "cancelled" | "timeout" | "abandoned"; word: string; winner: string | null;
+  points: number; guesses: number; votes: number; players: number; round: number; endedAt: number;
+}
+interface RoomState {
+  code: string; createdAt: number; lastActive: number; host: string; players: Player[];
+  status: "lobby" | "active" | "over"; round: number; game: Game | null; last: Last | null;
+  scores: Record<string, { points: number; wins: number }>; cfg: typeof DEFAULTS;
+  recent: string[]; forced: string[]; seq: number;
+}
+export interface Reply { http: number; body: Record<string, unknown> }
+interface Outgoing { to: Player; event: Record<string, unknown> }
+
+export interface CreateOpts {
+  code: string; name: string; hook?: unknown; key?: unknown;
+  test?: { turn_s?: number; grace_s?: number; idle_s?: number; secrets?: string[] } | null;
+}
+
+function randHex(bytes: number): string {
+  const b = new Uint8Array(bytes);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+function rand01(): number {
+  const b = new Uint32Array(1);
+  crypto.getRandomValues(b);
+  return b[0] / 2 ** 32;
+}
+
+function hookFrom(url: unknown, key: unknown, allowHttp = false): Hook | null | "bad" {
+  if (url == null || url === "") return null;
+  const u = validWebhookUrl(url, allowHttp);
+  if (!u) return "bad";
+  const k = cleanKey(key);
+  if (key != null && key !== "" && !k) return "bad";
+  return { url: u, key: k };
+}
+
+function err(http: number, status: string, message: string, extra: Record<string, unknown> = {}): Reply {
+  return { http, body: { ok: false, status, message, ...extra } };
+}
+
+export class Room extends DurableObject<Env> {
+  room: RoomState | null = null;
+  hits = new Map<string, number[]>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.room = (await ctx.storage.get<RoomState>("room")) ?? null;
+    });
+  }
+
+  // ---------- storage / timers ----------
+
+  private async save(): Promise<void> {
+    const r = this.room!;
+    await this.ctx.storage.put("room", r);
+    let next = r.lastActive + r.cfg.idleMs;
+    if (r.status === "active" && r.game) next = Math.min(next, r.game.nudged ? r.game.skipAt : r.game.deadline);
+    await this.ctx.storage.setAlarm(next);
+  }
+
+  private async destroy(): Promise<void> {
+    this.room = null;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  private async auth(token: unknown): Promise<Player | Reply> {
+    const r = this.room;
+    if (!r) return err(404, "no_room", "That room code doesn't exist or has expired.");
+    if (typeof token !== "string" || token.length < 16 || token.length > 128)
+      return err(401, "bad_token", "You're not in this room.");
+    const h = await sha256(token);
+    const p = r.players.find((x) => x.tokenHash === h);
+    if (!p) return err(401, "bad_token", "You're not in this room.");
+    const now = Date.now();
+    const list = (this.hits.get(p.id) ?? []).filter((t) => now - t < 60_000);
+    list.push(now);
+    this.hits.set(p.id, list);
+    if (list.length > RATE_PER_MIN) return err(429, "rate_limited", "Slow down a little, then try again.");
+    r.lastActive = now;
+    return p;
+  }
+
+  private name(id: string | null | undefined): string | null {
+    return this.room?.players.find((p) => p.id === id)?.name ?? null;
+  }
+
+  private colorFor(): string {
+    const used = new Set(this.room!.players.map((p) => p.color));
+    return PALETTE.find((c) => !used.has(c)) ?? PALETTE[this.room!.players.length % PALETTE.length];
+  }
+
+  // ---------- views ----------
+
+  view(me: Player | null): Record<string, unknown> {
+    const r = this.room!;
+    const g = r.status === "active" ? r.game : null;
+    const colors = new Map(r.players.map((p) => [p.name, p.color]));
+    const lastGame = r.game;
+    const rowsFrom = g ?? (r.status === "over" ? lastGame : null);
+    return {
+      code: r.code,
+      status: r.status,
+      round: r.round,
+      host: this.name(r.host),
+      you: me ? me.name : null,
+      players: r.players.map((p) => ({
+        name: p.name, color: p.color, host: p.id === r.host, you: me ? p.id === me.id : false,
+        turn: g ? g.turn === p.id : false, webhook: me && p.id === me.id ? !!p.hook : undefined,
+        points: r.scores[p.name]?.points ?? 0, wins: r.scores[p.name]?.wins ?? 0,
+      })),
+      length: rowsFrom ? rowsFrom.secret.length : null,
+      rows: (rowsFrom?.rows ?? []).map((x) => ({ ...x, color: colors.get(x.player) ?? "#8a7050" })),
+      turn: g ? {
+        player: this.name(g.turn), you: me ? g.turn === me.id : false, seq: g.turnSeq,
+        started: g.turnStart, deadline: g.deadline, skip_at: g.skipAt, nudged: g.nudged,
+      } : null,
+      votes: g ? { count: g.votes.length, needed: votesNeeded(r.players.length), voters: g.votes.map((v) => this.name(v)) } : null,
+      last: r.last,
+      scores: Object.entries(r.scores).map(([player, v]) => ({ player, ...v }))
+        .sort((a, b) => b.points - a.points || b.wins - a.wins || a.player.localeCompare(b.player)),
+      limits: { turn_s: r.cfg.turnMs / 1000, grace_s: r.cfg.graceMs / 1000, idle_s: r.cfg.idleMs / 1000, max_players: MAX_PLAYERS },
+      now: Date.now(),
+    };
+  }
+
+  private ok(me: Player | null, status: string, extra: Record<string, unknown> = {}, http = 200): Reply {
+    return { http, body: { ok: true, status, ...extra, state: this.view(me) } };
+  }
+
+  // ---------- events ----------
+
+  private ev(type: string, to: Player, extra: Record<string, unknown> = {}): Outgoing {
+    const r = this.room!;
+    r.seq += 1;
+    return { to, event: { v: 1, id: `${r.code}-${r.createdAt.toString(36)}-${r.seq}`, type, room: r.code, round: r.round, player: to.name, at: Date.now(), ...extra } };
+  }
+
+  private static CONTEXT: Record<string, string> = {
+    your_turn: "your turn",
+    one_minute_left: "1 minute left on your turn",
+    turn_skipped: "Your turn was skipped",
+    game_over: "The game is over",
+    game_started: "The game has started",
+    player_joined: "A player joined",
+    player_left: "A player left",
+  };
+
+  private async deliver(out: Outgoing[]): Promise<void> {
+    await Promise.all(out.filter((o) => o.to.hook).map(async ({ to, event }) => {
+      const hook = to.hook!;
+      const body = JSON.stringify({
+        context: `Nota shared game ${event.room}: ${Room.CONTEXT[event.type as string] ?? event.type}. Pass this whole JSON body to nota event.`,
+        nota_event: event,
+      });
+      const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": String(event.id), "user-agent": "nota-server" };
+      if (hook.key) headers.authorization = `Bearer ${hook.key}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
+          if (res.status < 500) return;
+        } catch {
+          // network error or timeout: one retry
+        }
+      }
+    }));
+  }
+
+  private send(out: Outgoing[]): void {
+    if (out.length) this.ctx.waitUntil(this.deliver(out));
+  }
+
+  private others(except: Player | null): Player[] {
+    return this.room!.players.filter((p) => !except || p.id !== except.id);
+  }
+
+  // ---------- turn machinery ----------
+
+  private beginTurn(g: Game, playerId: string, now: number): void {
+    const cfg = this.room!.cfg;
+    g.turn = playerId;
+    g.turnStart = now;
+    g.deadline = now + cfg.turnMs;
+    g.skipAt = now + cfg.turnMs + cfg.graceMs;
+    g.nudged = false;
+    g.turnSeq += 1;
+  }
+
+  private turnEvent(g: Game, extra: Record<string, unknown> = {}): Outgoing[] {
+    const p = this.room!.players.find((x) => x.id === g.turn);
+    return p ? [this.ev("your_turn", p, { turn: p.name, deadline: g.deadline, skip_at: g.skipAt, ...extra })] : [];
+  }
+
+  private advance(g: Game, now: number): void {
+    const ps = this.room!.players;
+    const i = ps.findIndex((p) => p.id === g.turn);
+    this.beginTurn(g, ps[nextSeat(i, ps.length)].id, now);
+  }
+
+  private finish(status: Last["status"], winner: Player | null, points: number, now: number): void {
+    const r = this.room!;
+    const g = r.game!;
+    r.status = "over";
+    r.last = {
+      status, word: g.secret, winner: winner?.name ?? null, points, guesses: g.rows.length,
+      votes: g.votes.length, players: r.players.length, round: r.round, endedAt: now,
+    };
+  }
+
+  private overEvents(except: Player | null): Outgoing[] {
+    const l = this.room!.last!;
+    return this.others(except).map((p) => this.ev("game_over", p, {
+      status: l.status, winner: l.winner, word: l.word, points: l.points, guesses: l.guesses,
+    }));
+  }
+
+  // ---------- RPC: commands ----------
+
+  async create(o: CreateOpts): Promise<Reply> {
+    if (this.room) return err(409, "exists", "code taken");
+    const name = o.name;
+    const hook = hookFrom(o.hook, o.key, this.env.ALLOW_HTTP_HOOKS === "1");
+    if (hook === "bad") return err(400, "bad_webhook", "The webhook must be an https URL (and the key plain text).");
+    const now = Date.now();
+    const t = o.test ?? null;
+    const cfg = {
+      turnMs: t?.turn_s ? Math.max(2, t.turn_s) * 1000 : DEFAULTS.turnMs,
+      graceMs: t?.grace_s ? Math.max(1, t.grace_s) * 1000 : DEFAULTS.graceMs,
+      idleMs: t?.idle_s ? Math.max(5, t.idle_s) * 1000 : DEFAULTS.idleMs,
+    };
+    const token = randHex(24);
+    const p: Player = { id: randHex(6), name, tokenHash: await sha256(token), color: PALETTE[0], joinedAt: now, hook, skipsInRow: 0 };
+    this.room = {
+      code: o.code, createdAt: now, lastActive: now, host: p.id, players: [p], status: "lobby", round: 0,
+      game: null, last: null, scores: {}, cfg, recent: [], forced: (t?.secrets ?? []).map(normalizeWord).filter((w) => /^[A-Z]{3,10}$/.test(w)), seq: 0,
+    };
+    await this.save();
+    return { http: 201, body: { ok: true, status: "created", code: o.code, token, state: this.view(p) } };
+  }
+
+  async join(name: string, hookUrl: unknown, key: unknown): Promise<Reply> {
+    const r = this.room;
+    if (!r) return err(404, "no_room", "That room code doesn't exist or has expired.");
+    if (r.players.length >= MAX_PLAYERS) return err(409, "full", `Room ${r.code} is full (${MAX_PLAYERS} players).`);
+    const hook = hookFrom(hookUrl, key, this.env.ALLOW_HTTP_HOOKS === "1");
+    if (hook === "bad") return err(400, "bad_webhook", "The webhook must be an https URL (and the key plain text).");
+    const now = Date.now();
+    const token = randHex(24);
+    const p: Player = {
+      id: randHex(6), name: uniqueName(name, r.players.map((x) => x.name)), tokenHash: await sha256(token),
+      color: this.colorFor(), joinedAt: now, hook, skipsInRow: 0,
+    };
+    const out = r.players.map((x) => this.ev("player_joined", x, { joined: p.name, players: r.players.length + 1 }));
+    r.players.push(p);
+    r.lastActive = now;
+    await this.save();
+    this.send(out);
+    return { http: 201, body: { ok: true, status: "joined", code: r.code, token, state: this.view(p) } };
+  }
+
+  async state(token: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    await this.save();
+    return this.ok(me, "state");
+  }
+
+  async setHook(token: unknown, hookUrl: unknown, key: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const hook = hookFrom(hookUrl, key, this.env.ALLOW_HTTP_HOOKS === "1");
+    if (hook === "bad") return err(400, "bad_webhook", "The webhook must be an https URL (and the key plain text).");
+    me.hook = hook;
+    await this.save();
+    return this.ok(me, "webhook_saved");
+  }
+
+  async start(token: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    if (r.status === "active") return this.ok(me, "game_active");
+    if (r.host !== me.id) return { http: 403, body: { ok: false, status: "not_host", message: `Only the host (${this.name(r.host)}) can start.`, state: this.view(me) } };
+    if (r.players.length < MIN_PLAYERS) return { http: 409, body: { ok: false, status: "need_players", message: `Need at least ${MIN_PLAYERS} players. Share the code ${r.code}.`, state: this.view(me) } };
+    const now = Date.now();
+    const secret = r.forced.length
+      ? r.forced.shift()!
+      : pickSecret(secretWords(), rand01, new Set(r.recent)).toUpperCase();
+    r.recent = [...r.recent, secret].slice(-RECENT_SECRETS);
+    r.round += 1;
+    r.status = "active";
+    r.last = null;
+    const g: Game = { secret, startedAt: now, rows: [], turn: r.players[0].id, turnStart: now, deadline: 0, skipAt: 0, nudged: false, turnSeq: 0, votes: [], skipsInRow: 0 };
+    this.beginTurn(g, r.players[0].id, now);
+    r.game = g;
+    for (const p of r.players) p.skipsInRow = 0;
+    const out: Outgoing[] = [];
+    for (const p of this.others(me)) {
+      out.push(p.id === g.turn ? this.turnEvent(g)[0] : this.ev("game_started", p, { turn: this.name(g.turn), length: secret.length, deadline: g.deadline }));
+    }
+    await this.save();
+    this.send(out);
+    return this.ok(me, "started", {}, 200);
+  }
+
+  async guess(token: unknown, raw: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    const g = r.game;
+    if (r.status !== "active" || !g) { await this.save(); return this.ok(me, "no_game"); }
+    if (g.turn !== me.id) { await this.save(); return this.ok(me, "not_your_turn", { turn: this.name(g.turn) }); }
+    const word = normalizeWord(raw);
+    const bad = checkWord(word, g.secret.length, validBlob());
+    if (bad) { await this.save(); return this.ok(me, "rejected", { message: bad }); }
+    const [a, b] = clue(g.secret, word);
+    const dup = g.rows.find((x) => x.word === word);
+    if (dup && word !== g.secret) { await this.save(); return this.ok(me, "repeat", { word, a, b, by: dup.player }); }
+    const now = Date.now();
+    const kind: Kind = word.length === g.secret.length ? "call" : "probe";
+    g.rows.push({ player: me.name, word, a, b, kind, t: now });
+    me.skipsInRow = 0;
+    g.skipsInRow = 0;
+    if (word === g.secret) {
+      const pts = winPoints(word);
+      const s = (r.scores[me.name] ??= { points: 0, wins: 0 });
+      s.points += pts;
+      s.wins += 1;
+      this.finish("won", me, pts, now);
+      const out = this.overEvents(me);
+      await this.save();
+      this.send(out);
+      return this.ok(me, "won", { word, a, b, points: pts });
+    }
+    if (kind === "call") {
+      this.advance(g, now);
+      const out = this.turnEvent(g);
+      await this.save();
+      this.send(out.filter((o) => o.to.id !== me.id));
+      return this.ok(me, "wrong_call", { word, a, b, next: this.name(g.turn) });
+    }
+    await this.save();
+    return this.ok(me, "probed", { word, a, b });
+  }
+
+  async vote(token: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    const g = r.game;
+    if (r.status !== "active" || !g) { await this.save(); return this.ok(me, "no_game"); }
+    const already = g.votes.includes(me.id);
+    if (!already) g.votes.push(me.id);
+    const needed = votesNeeded(r.players.length);
+    if (g.votes.length < needed) {
+      await this.save();
+      return this.ok(me, "vote_recorded", { already, votes: g.votes.length, needed, players: r.players.length });
+    }
+    this.finish("cancelled", null, 0, Date.now());
+    const out = this.overEvents(me);
+    await this.save();
+    this.send(out);
+    return this.ok(me, "cancelled", { word: g.secret, votes: g.votes.length, needed, players: r.players.length });
+  }
+
+  async leave(token: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    const now = Date.now();
+    const idx = r.players.findIndex((p) => p.id === me.id);
+    const g = r.status === "active" ? r.game : null;
+    const hadTurn = g?.turn === me.id;
+    r.players.splice(idx, 1);
+    if (!r.players.length) {
+      await this.destroy();
+      return { http: 200, body: { ok: true, status: "left", room_closed: true } };
+    }
+    if (r.host === me.id) r.host = r.players[0].id;
+    let out: Outgoing[] = r.players.map((p) => this.ev("player_left", p, { left: me.name, host: this.name(r.host), players: r.players.length }));
+    if (g) {
+      g.votes = g.votes.filter((v) => v !== me.id);
+      if (r.players.length < MIN_PLAYERS) {
+        this.finish("abandoned", null, 0, now);
+        out = this.overEvents(null);
+      } else if (hadTurn) {
+        this.beginTurn(g, r.players[idx % r.players.length].id, now);
+        out = out.concat(this.turnEvent(g));
+      }
+    }
+    await this.save();
+    this.send(out);
+    return { http: 200, body: { ok: true, status: "left", room_closed: false } };
+  }
+
+  async testDestroy(): Promise<Reply> {
+    const had = !!this.room;
+    await this.destroy();
+    return { http: 200, body: { ok: true, status: "destroyed", existed: had } };
+  }
+
+  // ---------- timers ----------
+
+  async alarm(): Promise<void> {
+    const r = this.room;
+    if (!r) { await this.ctx.storage.deleteAll(); return; }
+    const now = Date.now();
+    if (now >= r.lastActive + r.cfg.idleMs) { await this.destroy(); return; }
+    const out: Outgoing[] = [];
+    const g = r.status === "active" ? r.game : null;
+    if (g && now >= g.skipAt) {
+      const skipped = r.players.find((p) => p.id === g.turn)!;
+      skipped.skipsInRow += 1;
+      g.skipsInRow += 1;
+      if (g.skipsInRow >= 2 * r.players.length) {
+        this.finish("timeout", null, 0, now);
+        out.push(...this.overEvents(null));
+      } else {
+        this.advance(g, now);
+        out.push(this.ev("turn_skipped", skipped, { skipped: skipped.name, next: this.name(g.turn) }));
+        out.push(...this.turnEvent(g, { after_skip: skipped.name }));
+      }
+    } else if (g && now >= g.deadline && !g.nudged) {
+      g.nudged = true;
+      const p = r.players.find((x) => x.id === g.turn)!;
+      out.push(this.ev("one_minute_left", p, { deadline: g.deadline, skip_at: g.skipAt }));
+    }
+    await this.save();
+    await this.deliver(out);
+  }
+}

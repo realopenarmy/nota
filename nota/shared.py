@@ -1,0 +1,538 @@
+"""Shared games: a thin client for the Nota server (one room per game, turn-based).
+
+The server holds the secret word and the turn order; this module only talks to it and
+turns its JSON into the same {status, message, renders} results the solo game returns.
+Membership (room code + player token) is stored per chat in state/shared/.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import socket
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+from .paths import HOME, state_dir
+from .store import chat_key, write_atomic
+
+DEFAULT_SERVER = "https://nota-server.openarmyqa.workers.dev"
+TIMEOUT_S = 6.0
+SEEN_EVENTS = 200
+WIN_BONUS = 10
+
+
+class ServerError(Exception):
+    pass
+
+
+# ---------- config ----------
+
+def shared_dir() -> Path:
+    d = state_dir() / "shared"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def server_url() -> str:
+    """NOTA_SERVER, else state/shared/server.txt, else server.txt in the project, else the default."""
+    env = os.environ.get("NOTA_SERVER", "").strip()
+    if env:
+        return env.rstrip("/")
+    for f in (shared_dir() / "server.txt", HOME / "server.txt"):
+        if f.exists() and f.read_text().strip():
+            return f.read_text().strip().rstrip("/")
+    return DEFAULT_SERVER
+
+
+def webhook_file() -> Path:
+    return shared_dir() / "webhook.json"
+
+
+def load_webhook() -> dict | None:
+    f = webhook_file()
+    if not f.exists():
+        return None
+    try:
+        d = json.loads(f.read_text())
+    except ValueError:
+        return None
+    return d if d.get("url") else None
+
+
+def save_webhook(url: str | None, key: str | None) -> None:
+    f = webhook_file()
+    if not url:
+        f.unlink(missing_ok=True)
+        return
+    write_atomic(f, {"url": url, "key": key or None})
+    os.chmod(f, 0o600)
+
+
+def _hook_fields() -> dict:
+    h = load_webhook()
+    return {"webhook": h["url"], "key": h.get("key")} if h else {}
+
+
+def _test_fields() -> tuple[dict, dict]:
+    """Hidden test switches (env only): NOTA_TEST_KEY, NOTA_TEST_TIMERS="turn,grace,idle", NOTA_TEST_SECRETS="A,B"."""
+    key = os.environ.get("NOTA_TEST_KEY")
+    if not key:
+        return {}, {}
+    test: dict = {}
+    timers = os.environ.get("NOTA_TEST_TIMERS")
+    if timers:
+        t, g, i = (timers.split(",") + ["", "", ""])[:3]
+        test.update({k: float(v) for k, v in (("turn_s", t), ("grace_s", g), ("idle_s", i)) if v})
+    secrets = os.environ.get("NOTA_TEST_SECRETS")
+    if secrets:
+        test["secrets"] = [s for s in secrets.split(",") if s]
+    return {"x-nota-test-key": key}, ({"test": test} if test else {})
+
+
+# ---------- membership ----------
+
+@contextmanager
+def membership(chat: str):
+    """Yield this chat's shared-game record (dict, possibly empty) under a lock; saved on exit."""
+    d = shared_dir()
+    key = chat_key(chat)
+    path = d / f"{key}.json"
+    with open(d / f"{key}.lock", "a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            rec = json.loads(path.read_text()) if path.exists() else {}
+            yield rec
+            if rec.get("room"):
+                write_atomic(path, rec)
+                os.chmod(path, 0o600)
+            else:
+                path.unlink(missing_ok=True)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def current_room(chat: str) -> str | None:
+    path = shared_dir() / f"{chat_key(chat)}.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text()).get("room")
+    except ValueError:
+        return None
+
+
+# ---------- HTTP ----------
+
+def call(path: str, body: dict, retry: bool = True, server: str | None = None, extra_headers: dict | None = None) -> tuple[int, dict]:
+    """POST JSON. Returns (http status, body). One retry: always for safe calls (retry=True),
+    and only on a refused/unreachable connection for calls that change the game."""
+    url = (server or server_url()) + path
+    data = json.dumps(body).encode()
+    headers = {"content-type": "application/json", "user-agent": "nota-client", **(extra_headers or {})}
+    last: Exception | None = None
+    for attempt in range(2):
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+                return r.status, json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                payload = json.loads(e.read().decode() or "{}")
+            except ValueError:
+                payload = {}
+            if e.code >= 500 and retry and attempt == 0:
+                last = e
+                time.sleep(0.4)
+                continue
+            if e.code >= 500 or not payload:
+                raise ServerError(f"server said {e.code}") from e
+            return e.code, payload
+        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as e:
+            last = e
+            reason = getattr(e, "reason", e)
+            unreachable = isinstance(reason, (ConnectionRefusedError, socket.gaierror))
+            if attempt == 0 and (retry or unreachable):
+                time.sleep(0.4)
+                continue
+            break
+    raise ServerError(f"can't reach the Nota server ({last})")
+
+
+# ---------- formatting ----------
+
+def _clock(ms: float) -> str:
+    return time.strftime("%-I:%M %p", time.localtime(ms / 1000))
+
+
+def _left(st: dict) -> str:
+    t = st.get("turn") or {}
+    if not t:
+        return ""
+    if t.get("nudged"):
+        s = max(0, (t["skip_at"] - st["now"]) / 1000)
+        return "under a minute left" if s < 60 else f"{int(s // 60)}:{int(s % 60):02d} left"
+    s = max(0, (t["deadline"] - st["now"]) / 1000)
+    return f"{int(s // 60)}:{int(s % 60):02d} left, until {_clock(t['deadline'])}"
+
+
+def _turn_line(st: dict) -> str:
+    t = st.get("turn")
+    if not t:
+        return ""
+    if t.get("you"):
+        n = st["length"]
+        return (f"Your turn, {st['you']} ({_left(st)}). Type any word up to {n} letters for a clue; "
+                f"{'an' if n in (8, 11, 18) else 'a'} {n}-letter word is your call and ends your turn.")
+    return f"{t['player']}'s turn ({_left(st)})."
+
+
+def _order(st: dict) -> str:
+    return " \u2192 ".join(p["name"] for p in st["players"])
+
+
+def _plural(n: int, word: str, many: str | None = None) -> str:
+    return f"{n} {word if n == 1 else (many or word + 's')}"
+
+
+def board_spec(st: dict) -> dict:
+    t = st.get("turn") or {}
+    return {
+        "kind": "board",
+        "game": f"{st['code']}-r{st['round']}",
+        "tag": f"t{t.get('seq', 0)}{'n' if t.get('nudged') else ''}-{st['status']}",
+        "length": st["length"],
+        "room": st["code"],
+        "rows": [{k: r[k] for k in ("player", "word", "a", "b", "kind", "color")} for r in st["rows"]],
+        "players": [{"name": p["name"], "color": p["color"], "turn": p["turn"]} for p in st["players"]],
+        "hint": "type any word on your turn  \u00b7  vote cancel",
+    }
+
+
+def _over_renders(st: dict) -> list[dict]:
+    last = st.get("last") or {}
+    if last.get("status") == "won":
+        color = next((p["color"] for p in st["players"] if p["name"] == last["winner"]), "#FF573E")
+        return [{"kind": "winner", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
+                 "player": last["winner"], "color": color, "points": last["points"], "probes": last["guesses"],
+                 "players": last["players"], "hint": "host types start for another round"}]
+    if last.get("status") == "cancelled":
+        return [{"kind": "cancelled", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
+                 "votes": last["votes"], "active": last["players"], "probes": last["guesses"],
+                 "note": "The host can type start for a new round.", "hint": "start  \u00b7  board  \u00b7  leave"}]
+    return []
+
+
+def _over_text(st: dict) -> str:
+    last = st.get("last") or {}
+    w, host = last.get("word"), st.get("host")
+    nxt = f" {host} types start for another round." if host else ""
+    if last.get("status") == "won":
+        n = len(w)
+        return (f"{last['winner']} called it: {w}! +{last['points']} points ({n}\u00d73 + {WIN_BONUS}). "
+                f"Found after {_plural(last['guesses'], 'guess', 'guesses')}.{nxt}")
+    if last.get("status") == "cancelled":
+        return f"Vote passed ({last['votes']} of {last['players']}). The word was {w}.{nxt}"
+    if last.get("status") == "timeout":
+        return f"Nobody played for two full rounds, so the game stopped. The word was {w}.{nxt}"
+    if last.get("status") == "abandoned":
+        return f"Everyone else left, so the game ended. The word was {w}.{nxt}"
+    return f"Round over.{nxt}"
+
+
+def _lobby_text(st: dict) -> str:
+    n = len(st["players"])
+    who = ", ".join(p["name"] for p in st["players"])
+    return f"Room {st['code']}: {_plural(n, 'player')} ({who})."
+
+
+def _status_text(st: dict) -> str:
+    if st["status"] == "active":
+        n = len(st["rows"])
+        return (f"Shared game {st['code']}, round {st['round']}: {st['length']} letters, "
+                f"{_plural(n, 'guess', 'guesses')} so far. Order: {_order(st)}. {_turn_line(st)}")
+    if st["status"] == "lobby":
+        host_hint = "Type start when everyone's in." if st["players"] and st["host"] == st["you"] else f"Waiting for {st['host']} to type start."
+        return f"{_lobby_text(st)} Friends type join {st['code']} to their own Nota. {host_hint}"
+    return _over_text(st)
+
+
+def _res(status: str, message: str, renders: list | None = None, **extra) -> dict:
+    return {"status": status, "message": message, "renders": renders or [], **extra}
+
+
+def _state_res(status: str, st: dict, message: str) -> dict:
+    renders = [board_spec(st)] if st["status"] == "active" else (_over_renders(st) if st["status"] == "over" else [])
+    return _res(status, message, renders, room=st["code"])
+
+
+# ---------- commands ----------
+
+GONE = ("no_room", "bad_token")
+
+
+def _gone(rec: dict, payload: dict) -> dict:
+    code = rec.get("room")
+    rec.clear()
+    return _res("room_closed", f"Shared game {code} is closed (rooms close after 24 hours with no moves, "
+                               "or you were removed). Type new game to play solo, or new shared game.")
+
+
+def create(chat: str, player: str) -> dict:
+    with membership(chat) as rec:
+        if rec.get("room"):
+            return _res("in_room", f"You're already in shared game {rec['room']}. Type leave first to start another.")
+        th, tb = _test_fields()
+        code, body = call("/rooms", {"name": player, **_hook_fields(), **tb}, retry=False, extra_headers=th)
+        if code >= 400:
+            return _res("rejected", body.get("message", "The server said no."))
+        st = body["state"]
+        rec.update(room=body["code"], token=body["token"], name=st["you"], server=server_url(), seen=[],
+                   joined_at=time.time())
+    alert = "" if load_webhook() else " (Turn alerts are off on this Nota, so type board to check on the game.)"
+    msg = (f"Shared game {body['code']} is open. Friends type join {body['code']} to their own Nota. "
+           f"Type start when everyone's in (2 to {st['limits']['max_players']} players). You go first.{alert}")
+    return _res("shared_created", msg, room=body["code"])
+
+
+def join(chat: str, player: str, code_raw: str) -> dict:
+    code_raw = code_raw.strip().upper()
+    if current_room(chat) == code_raw:
+        return status(chat)
+    with membership(chat) as rec:
+        if rec.get("room"):
+            return _res("in_room", f"You're already in shared game {rec['room']}. Type leave first.")
+        code, body = call(f"/rooms/{code_raw}/join", {"name": player, **_hook_fields()}, retry=False,
+                          extra_headers=_test_fields()[0])
+        if code >= 400:
+            if body.get("status") in ("no_room", "bad_code"):
+                return _res("rejected", f"I can't find room {code_raw}. Check the code with whoever sent it.")
+            return _res("rejected", body.get("message", "The server said no."))
+        st = body["state"]
+        rec.update(room=body["code"], token=body["token"], name=st["you"], server=server_url(), seen=[],
+                   joined_at=time.time())
+    renamed = f" You're {st['you']} in this room." if st["you"] != player else ""
+    if st["status"] == "active":
+        msg = f"You joined shared game {st['code']}.{renamed} The game is on. Order: {_order(st)}. {_turn_line(st)}"
+        return _state_res("shared_joined", st, msg)
+    msg = (f"You joined shared game {st['code']}.{renamed} Players: {', '.join(p['name'] for p in st['players'])}. "
+           f"Waiting for {st['host']} to type start.")
+    return _res("shared_joined", msg, room=st["code"])
+
+
+def _act(chat: str, path: str, extra: dict | None = None, retry: bool = True) -> tuple[dict, dict | None, dict]:
+    """Run a room action. Returns (record copy, body or None when the room is gone, gone-result)."""
+    with membership(chat) as rec:
+        if not rec.get("room"):
+            return {}, None, _res("ignored", "")
+        code, body = call(f"/rooms/{rec['room']}/{path}", {"token": rec["token"], **(extra or {})},
+                          retry=retry, server=rec.get("server"))
+        if body.get("status") in GONE:
+            return dict(rec), None, _gone(rec, body)
+        if code == 429:
+            return dict(rec), None, _res("rate_limited", body.get("message", "Slow down a little."))
+        return dict(rec), body, {}
+
+
+def seen_get(chat: str, msg_id: str) -> dict | None:
+    with membership(chat) as rec:
+        return (rec.get("msgs") or {}).get(msg_id)
+
+
+def seen_put(chat: str, msg_id: str, res: dict) -> None:
+    with membership(chat) as rec:
+        if not rec.get("room"):
+            return
+        msgs = rec.setdefault("msgs", {})
+        msgs[msg_id] = res
+        for k in list(msgs)[: max(0, len(msgs) - 100)]:
+            del msgs[k]
+
+
+def status(chat: str) -> dict:
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt
+    st = body["state"]
+    return _state_res("board", st, _status_text(st))
+
+
+def start(chat: str) -> dict:
+    rec, body, alt = _act(chat, "start")
+    if body is None:
+        return alt
+    st = body["state"]
+    s = body["status"]
+    if s in ("not_host", "need_players"):
+        return _res("rejected", body["message"])
+    if s == "game_active":
+        return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
+    msg = (f"Shared game {st['code']}, round {st['round']}: {st['length']} letters. Order: {_order(st)}. "
+           f"Each turn is {int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']} min. {_turn_line(st)}")
+    return _state_res("started", st, msg)
+
+
+def guess(chat: str, word: str, bare: bool = False) -> dict:
+    rec, body, alt = _act(chat, "guess", {"word": word}, retry=False)
+    if body is None:
+        return alt
+    st = body["state"]
+    s = body["status"]
+    me = st["you"]
+    if s == "not_your_turn":
+        return _res("not_your_turn", f"Not your turn yet, {me}. It's {body['turn']}'s ({_left(st)}).")
+    if s == "no_game":
+        return _res("ignored", "") if bare else _res("no_game", _status_text(st))
+    if s == "rejected":
+        return _res("rejected", body["message"])
+    if s == "repeat":
+        who = "you" if body["by"] == me else body["by"]
+        return _res("repeat", f"{body['word']} was already tried by {who}: {body['a']}\u2013{body['b']}.")
+    pair = f"{body['a']}\u2013{body['b']}"
+    if s == "won":
+        return _state_res("won", st, _over_text(st))
+    if s == "wrong_call":
+        return _state_res("wrong_call", st, f"{me} calls {body['word']}: {pair}. Not it. {body['next']}'s turn now.")
+    return _state_res("probed", st, f"{me} \u00b7 {body['word']} {pair}. Still your turn ({_left(st)}).")
+
+
+def vote(chat: str) -> dict:
+    rec, body, alt = _act(chat, "vote")
+    if body is None:
+        return alt
+    st = body["state"]
+    s = body["status"]
+    if s == "no_game":
+        return _res("no_game", _status_text(st))
+    if s == "vote_recorded":
+        lead = f"{st['you']} already voted" if body.get("already") else f"{st['you']} votes to cancel"
+        return _res("vote_recorded", f"{lead}: {body['votes']} of {body['needed']} needed ({_plural(body['players'], 'player')}).")
+    return _state_res("cancelled", st, _over_text(st))
+
+
+def leave(chat: str) -> dict:
+    with membership(chat) as rec:
+        if not rec.get("room"):
+            return _res("ignored", "")
+        room = rec["room"]
+        try:
+            call(f"/rooms/{room}/leave", {"token": rec["token"]}, retry=True, server=rec.get("server"))
+        except ServerError:
+            return _res("error", "Nota hit a snag reaching the server, try leave again in a moment.")
+        rec.clear()
+    return _res("left", f"You left shared game {room}. Type new game to play solo, or new shared game.")
+
+
+def scores(chat: str) -> dict:
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt
+    rows = body["state"]["scores"]
+    if not rows:
+        return _res("scores", f"No scores in room {body['state']['code']} yet. Win a round to get on the board.")
+    lines = [f"{i}. {r['player']}  {r['points']} pts \u00b7 {_plural(r['wins'], 'win')}" for i, r in enumerate(rows, 1)]
+    return _res("scores", f"Scores, room {body['state']['code']}\n" + "\n".join(lines))
+
+
+def set_webhook(chat: str | None, url: str | None, key: str | None) -> dict:
+    save_webhook(url, key)
+    pushed = []
+    for f in shared_dir().glob("*.json"):
+        if f.name == "webhook.json":
+            continue
+        try:
+            rec = json.loads(f.read_text())
+        except ValueError:
+            continue
+        if rec.get("room") and rec.get("token"):
+            try:
+                code, body = call(f"/rooms/{rec['room']}/webhook",
+                                  {"token": rec["token"], "webhook": url or None, "key": key or None},
+                                  server=rec.get("server"))
+                if code < 400:
+                    pushed.append(rec["room"])
+            except ServerError:
+                pass
+    return {"status": "ok", "webhook": bool(url), "key": bool(key), "rooms_updated": pushed}
+
+
+# ---------- webhook events ----------
+
+EVENT_TYPES = {"your_turn", "one_minute_left", "turn_skipped", "game_over", "game_started", "player_joined",
+               "player_left"}
+
+
+def _parse_event(raw: str) -> dict | None:
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(d, dict):
+        return None
+    ev = d.get("nota_event", d)
+    if not isinstance(ev, dict) or ev.get("type") not in EVENT_TYPES or not ev.get("room") or not ev.get("id"):
+        return None
+    return ev
+
+
+def event(chat: str, raw: str) -> dict:
+    """Handle a webhook wake. The payload only says *what* happened; the text and board always come
+    from a fresh, authenticated read of the room, so a forged payload can't make Nota post anything new."""
+    ev = _parse_event(raw)
+    if not ev:
+        return _res("ignored", "")
+    with membership(chat) as rec:
+        if rec.get("room") != str(ev["room"]).upper():
+            return _res("ignored", "")
+        seen = rec.setdefault("seen", [])
+        if ev["id"] in seen:
+            return _res("ignored", "", duplicate=True)
+        seen.append(str(ev["id"])[:80])
+        del seen[:-SEEN_EVENTS]
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt if alt.get("status") != "ignored" else _res("ignored", "")
+    st = body["state"]
+    t = ev["type"]
+    turn = st.get("turn") or {}
+    active = st["status"] == "active"
+    if t == "your_turn":
+        if not (active and turn.get("you")):
+            return _res("ignored", "", stale=True)
+        skip = f"{ev['after_skip']} ran out of time. " if ev.get("after_skip") else ""
+        return _state_res("your_turn", st, f"{skip}{_turn_line(st)}")
+    if t == "one_minute_left":
+        if not (active and turn.get("you") and turn.get("nudged")):
+            return _res("ignored", "", stale=True)
+        return _res("one_minute_left", f"1 minute left on your turn, {st['you']}! Make your call or the turn passes.")
+    if t == "turn_skipped":
+        nxt = f" {turn['player']}'s turn now." if active and turn else ""
+        return _res("turn_skipped", f"Time's up, your turn was skipped.{nxt}")
+    if t == "game_over":
+        if st["status"] != "over":
+            return _res("ignored", "", stale=True)
+        return _state_res("game_over", st, _over_text(st))
+    if t == "game_started":
+        if not active:
+            return _res("ignored", "", stale=True)
+        return _state_res("game_started", st, f"Shared game {st['code']} is on! {st['length']} letters. "
+                                              f"Order: {_order(st)}. {_turn_line(st)}")
+    if t == "player_joined":
+        host = " Type start when everyone's in." if st["status"] != "active" and st["host"] == st["you"] else ""
+        return _res("player_joined", f"{ev.get('joined', 'A player')} joined room {st['code']}. {_lobby_text(st)}{host}")
+    if t == "player_left":
+        extra = f" {_turn_line(st)}" if active else ""
+        return _res("player_left", f"{ev.get('left', 'A player')} left room {st['code']}. {_lobby_text(st)}{extra}")
+    return _res("ignored", "")
+
+
+SHARED_RULES = """Shared games
+1. new shared game: you get a room code. Friends type join CODE to their own Nota (2 to 8 players).
+2. The host types start. Turns go in join order, host first.
+3. On your turn, type any real word up to the board's length for a clue A\u2013B (A = letters in common, B = of those, in the same slot). A word of the full length is your call and ends your turn. First right call wins (3 per letter + 10).
+4. Each turn is 5 minutes. Then a 1-minute warning, then the turn passes.
+5. vote cancel: more than half of the players ends the round and shows the word.
+Also: board, scores, leave."""

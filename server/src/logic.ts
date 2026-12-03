@@ -1,0 +1,135 @@
+// Pure game math shared by the room object and the unit tests. No I/O.
+
+export const CODE_ALPHABET = "ACDEFHJKMNPRTUVWXY3479"; // no 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B
+export const CODE_LEN = 4;
+export const MAX_PLAYERS = 8;
+export const MIN_PLAYERS = 2;
+export const NAME_MAX = 24;
+export const WHOLE_WORD_BONUS = 10;
+export const PALETTE = [
+  "#FF573E", "#14AAA4", "#7B6CFF", "#E8A548", "#3D8BFF", "#E0559A", "#3FAE5A", "#9C6B3F",
+];
+const LENGTH_WEIGHTS: Record<number, number> = { 3: 0.35, 4: 1, 5: 1, 6: 1, 7: 1, 8: 0.9, 9: 0.45, 10: 0.3 };
+
+/** A = letters in common (multiset), B = same letter in the same slot from the left. */
+export function clue(secret: string, guess: string): [number, number] {
+  const s = secret.toUpperCase();
+  const g = guess.toUpperCase();
+  const count = new Map<string, number>();
+  for (const ch of s) count.set(ch, (count.get(ch) ?? 0) + 1);
+  let a = 0;
+  for (const ch of g) {
+    const n = count.get(ch) ?? 0;
+    if (n > 0) {
+      a++;
+      count.set(ch, n - 1);
+    }
+  }
+  let b = 0;
+  for (let i = 0; i < Math.min(s.length, g.length); i++) if (s[i] === g[i]) b++;
+  return [a, b];
+}
+
+/** Winner's points: 3 per letter + 10 (A = B = length on the right word). */
+export function winPoints(secret: string): number {
+  return 3 * secret.length + WHOLE_WORD_BONUS;
+}
+
+export function normalizeWord(raw: unknown): string {
+  return String(raw ?? "").replace(/\s+/g, "").toUpperCase();
+}
+
+export function normalizeCode(raw: unknown): string {
+  return String(raw ?? "").trim().toUpperCase();
+}
+
+export function isCode(code: string): boolean {
+  if (code.length !== CODE_LEN) return false;
+  for (const ch of code) if (!CODE_ALPHABET.includes(ch)) return false;
+  return true;
+}
+
+export function randomCode(rand: (n: number) => number): string {
+  let out = "";
+  for (let i = 0; i < CODE_LEN; i++) out += CODE_ALPHABET[rand(CODE_ALPHABET.length)];
+  return out;
+}
+
+/** Display name: printable, trimmed, at most NAME_MAX characters. Empty -> null. */
+export function cleanName(raw: unknown): string | null {
+  const s = String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = Array.from(s).slice(0, NAME_MAX).join("").trim();
+  return chars ? chars : null;
+}
+
+/** Make `name` unique among `taken` (case-insensitive) by adding " 2", " 3", ... */
+export function uniqueName(name: string, taken: string[]): string {
+  const low = new Set(taken.map((t) => t.toLowerCase()));
+  if (!low.has(name.toLowerCase())) return name;
+  for (let i = 2; ; i++) {
+    const base = Array.from(name).slice(0, NAME_MAX - 3).join("");
+    const cand = `${base} ${i}`;
+    if (!low.has(cand.toLowerCase())) return cand;
+  }
+}
+
+/** Votes needed to cancel: more than half of the players in the game. */
+export function votesNeeded(players: number): number {
+  return Math.floor(players / 2) + 1;
+}
+
+/** Newline-wrapped word blob membership (lowercase words, one per line). */
+export function inBlob(blob: string, word: string): boolean {
+  const w = word.toLowerCase();
+  if (!/^[a-z]+$/.test(w)) return false;
+  return blob.includes("\n" + w + "\n");
+}
+
+export function checkWord(word: string, length: number, blob: string): string | null {
+  if (!/^[A-Za-z]+$/.test(word)) return "Letters only, one word.";
+  if (word.length > length) return `${word} is too long. The board has ${length} letters.`;
+  if (!inBlob(blob, word)) return `${word} isn't in my word list.`;
+  return null;
+}
+
+export function pickSecret(words: string[], rand: () => number, avoid: Set<string> = new Set()): string {
+  let pool = words.filter((w) => !avoid.has(w));
+  if (!pool.length) pool = words;
+  let total = 0;
+  for (const w of pool) total += LENGTH_WEIGHTS[w.length] ?? 0.2;
+  let r = rand() * total;
+  for (const w of pool) {
+    r -= LENGTH_WEIGHTS[w.length] ?? 0.2;
+    if (r <= 0) return w;
+  }
+  return pool[pool.length - 1];
+}
+
+/** Next seat after `from` in a ring of `n` seats. */
+export function nextSeat(from: number, n: number): number {
+  return n ? (from + 1) % n : 0;
+}
+
+/** Webhook target: https only, sane length, no credentials in the URL. */
+export function validWebhookUrl(raw: unknown, allowHttp = false): string | null {
+  if (typeof raw !== "string" || raw.length > 600) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if ((u.protocol !== "https:" && !(allowHttp && u.protocol === "http:")) || u.username || u.password) return null;
+  return u.toString();
+}
+
+/** Sender key: printable ASCII, no spaces; a leading "Bearer " or "Authorization: Bearer " is dropped. */
+export function cleanKey(raw: unknown): string | null {
+  if (raw == null || raw === "") return null;
+  let s = String(raw).trim().replace(/^authorization:\s*/i, "").replace(/^bearer\s+/i, "").trim();
+  if (!/^[\x21-\x7e]{8,400}$/.test(s)) return null;
+  return s;
+}

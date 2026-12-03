@@ -1,0 +1,16 @@
+// Nota shared-game server. Free plan: Worker + SQLite-backed Durable Objects.
+// Deploy: `npm run build && npx wrangler deploy` (or the MCP upload in scripts/mcp-deploy.mjs).
+// Secrets are never in this file: TEST_KEY is set with `wrangler secret put TEST_KEY` (optional, tests only).
+{
+  "name": "nota-server",
+  "main": "dist/worker.js",
+  "no_bundle": true,
+  "build": { "command": "node scripts/build.mjs" },
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "ratelimits": [{ "name": "IP_LIMIT", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } }],
+  "observability": { "enabled": true }
+}

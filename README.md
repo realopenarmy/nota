@@ -7,6 +7,11 @@ Copyright (c) 2026 RealOpenArmy. All rights reserved. Source-available, **non-co
 - `GUIDE.md`: how to play.
 - `PLAYBOOK.md`: how the bot runs games (operating manual, kept short).
 - `CHANGELOG.md`, `VERSION`.
+- `server/`: the shared-game server (Cloudflare Worker + Durable Objects), see `server/README.md`.
+
+## Play with friends
+
+Each friend runs their own copy of the Nota bot. One types `new shared game` and gets a room code (like `K7P3`); the others type `join K7P3` to their own Nota; the host types `start`. Turns go in join order, host first, 5 minutes each (then a 1-minute warning, then the turn passes). On your turn, type words for clues; a full-length word is your call and ends your turn. Every Nota draws the same board from the server, with each player's colour dot and whose turn it is. With turn alerts on, the server wakes each player's Nota when it's their turn (see `PLAYBOOK.md`).
 
 ## Install
 
@@ -29,6 +34,9 @@ Every command prints one JSON line:
 | `nota board --chat C` | Current board. |
 | `nota scores --chat C` | Leaderboard. |
 | `nota rules` / `nota help` | Rules text. |
+| `nota event --chat C '<webhook JSON>'` (or `-` for stdin) | Handle a shared-game turn alert. Re-reads the room from the server and returns the message to post, or `ignored` (stale, duplicate, another room, not in a room). |
+| `nota webhook set --url URL [--key KEY]` / `show` / `clear` | This Nota's turn-alert webhook (a routine webhook URL and its sender key; `Bearer ` prefix optional). Stored in `state/shared/webhook.json` (mode 600) and sent only to the server. `show` never prints the key. |
+| `nota server` | The shared-game server URL in use. |
 | `nota warm` | Pre-draw the paper backgrounds (about 4 s, once). |
 | `nota avatar [--out PATH]` | Render the profile picture. |
 | `nota version` | Print VERSION. |
@@ -40,8 +48,12 @@ Every command prints one JSON line:
 What `say` does with a message:
 
 - `new game`, `vote cancel`, `board`, `scores`, `rules`, `help`: that command.
+- `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
+- While the chat is in a shared room, words, `vote cancel`, `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched.
 - One word, with or without trailing `.!?,`: a guess. An old `probe` or `call` prefix before the word is still accepted.
 - Anything else, or a lone word when no game is running, or lone chatter that is not a word (`lol`, `hahaha`): `ignored`.
+
+Shared statuses: `shared_created`, `shared_joined`, `in_room`, `started`, `game_active`, `probed`, `wrong_call`, `won`, `not_your_turn`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `left`, `room_closed`, `rate_limited`, `error` (server unreachable); events: `your_turn`, `one_minute_left`, `turn_skipped`, `game_over`, `game_started`, `player_joined`, `player_left`.
 
 Statuses: `started`, `game_active`, `probed` (clue), `wrong_call`, `won`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `rules`, `no_game`, `ignored`.
 
@@ -54,6 +66,14 @@ Extra fields: `a`, `b` (clue), `length`, `word` + `winner` + `points` (on `won`)
 - Calls are free and unlimited, wrong ones just show their clue. No cap on guesses.
 - Score (winner only): A + 2·B + 10 = 3·length + 10. The leaderboard keeps points and wins per player per chat.
 - Vote: only players who guessed in this game may vote. Active = guessed or voted within 600 s. Passes when valid votes > half of active players; votes of players gone inactive drop off. On pass: reveal, close with no winner, start a new game.
+
+## Shared games
+
+`nota/shared.py` is a small client (urllib, 6 s timeout, one retry; moves are retried only when the server was unreachable, so a guess is never sent twice). The server holds the secret, the turn order, the timers and the scores; the engine only renders. Per chat it keeps the room code and a random player token in `state/shared/<chat>.json` (mode 600). `--msg ID` dedupes shared moves too.
+
+Server URL: `NOTA_SERVER`, else `state/shared/server.txt`, else `server.txt` in the project, else `https://nota-server.openarmyqa.workers.dev`.
+
+Turn alerts: the player's Nota registers its webhook (URL + optional sender key) when it creates or joins a room, and `nota webhook set` updates rooms it is already in. The server POSTs `{"context": "...", "nota_event": {"v":1, "id", "type", "room", "round", "player", "at", ...}}` with `Authorization: Bearer <key>` and `Idempotency-Key: <id>`. `nota event` uses the payload only to know *what* happened: it checks the room and event id, then reads the room with its own token, so a forged or replayed payload can't put new text in the chat.
 
 ## Speed
 
@@ -70,10 +90,14 @@ A guess is one cold `python` process: about 0.25 to 0.35 s end to end, and a mes
     renders/            generated images and paper cache (gitignored)
     samples/            sample images
     tools/              build_words.py, simulate.py, bench.py
-    tests/              pytest suite
+    tests/              pytest suite; e2e_shared.py = end-to-end run against a live server
+    server/             shared-game server (TypeScript Worker + Durable Object), its tests and deploy scripts
 
-Env overrides: `NOTA_STATE`, `NOTA_RENDERS`, `NOTA_HOME`, `NOTA_IMAGE_FORMAT` (`jpg` default, or `png`). Hidden test-only flags: `--now`, `--secret`, `--seed`.
+Env overrides: `NOTA_STATE`, `NOTA_RENDERS`, `NOTA_HOME`, `NOTA_IMAGE_FORMAT` (`jpg` default, or `png`), `NOTA_SERVER`. Hidden test-only flags: `--now`, `--secret`, `--seed`; for shared games `NOTA_TEST_KEY`, `NOTA_TEST_TIMERS="turn,grace,idle"` (seconds) and `NOTA_TEST_SECRETS="PLANT,CRANE"`, which the server honours only with its test key.
 
 ## Tests
 
     venv/bin/python -m pytest -q tests
+    (cd server && npm install && npm test && npm run typecheck)
+    # end to end, against `wrangler dev` (needs ALLOW_HTTP_HOOKS="1" and TEST_KEY in server/.dev.vars):
+    NOTA_TEST_KEY=... venv/bin/python tests/e2e_shared.py --server http://127.0.0.1:8787 --local

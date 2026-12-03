@@ -2,6 +2,15 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.1
+
+You can now play one game with friends who have their own Nota: type new shared game, share the room code, and take 5-minute turns.
+
+- **Shared games.** `new shared game` gives a room code like `K7P3`; friends type `join K7P3` to their own Nota (2 to 8 players); the host types `start`. Everyone's Nota draws the same board, with each player's colour dot and whose turn it is. `board`, `scores`, `vote cancel` (more than half of the players) and `leave` work in the room. Solo games are untouched and come back after `leave`.
+- **Turns.** Join order, host first. On your turn, type words for clues; a full-length word is your call and ends your turn. Out-of-turn words get "not your turn, it's X's". 5 minutes per turn, then a "1 minute left" note, then the turn passes. If nobody plays for two full rounds the game stops and shows the word.
+- **Turn alerts.** With a routine webhook saved (`nota webhook set`), the server wakes this Nota for your turn, the 1-minute warning, a skipped turn, the end of the game, the start, and players joining or leaving. `nota event` turns each wake into a message, re-reading the room so nothing from the payload is posted as is.
+- **Server.** `server/`: a Cloudflare Worker with one Durable Object per room on the free plan. It holds the word (never sent before the game ends), checks words, works out clues and scores, enforces turns, rate-limits (30 requests a minute per player, 20 new rooms or joins a minute per address), and closes rooms after 24 hours idle. No accounts; only display names.
+
 ## 2026-12-02.1
 
 Nota is now public and faster: just type a word to guess (no "probe"), and replies come back in well under a second.

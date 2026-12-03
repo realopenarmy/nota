@@ -1,0 +1,112 @@
+// Nota shared-game server: a tiny JSON API in front of one Durable Object per room.
+import { CODE_LEN, cleanName, isCode, normalizeCode, randomCode } from "./logic";
+import { Room, type Env, type Reply } from "./room";
+
+export { Room };
+
+const VERSION = "2026-12-03.1";
+const MAX_BODY = 4096;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+function reply(r: Reply): Response {
+  return json(r.body, r.http);
+}
+
+function randInt(n: number): number {
+  const b = new Uint32Array(1);
+  crypto.getRandomValues(b);
+  return b[0] % n;
+}
+
+async function readBody(req: Request): Promise<Record<string, unknown> | null> {
+  const text = await req.text();
+  if (text.length > MAX_BODY) return null;
+  if (!text) return {};
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTest(req: Request, env: Env): boolean {
+  const k = req.headers.get("x-nota-test-key");
+  return !!env.TEST_KEY && !!k && k === env.TEST_KEY;
+}
+
+async function limited(env: Env, req: Request, what: string): Promise<boolean> {
+  if (!env.IP_LIMIT) return false;
+  const ip = req.headers.get("cf-connecting-ip") ?? "?";
+  try {
+    return !(await env.IP_LIMIT.limit({ key: `${what}:${ip}` })).success;
+  } catch {
+    return false;
+  }
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (req.method === "GET" && (parts.length === 0 || parts[0] === "health")) {
+      return json({ ok: true, name: "nota-server", version: VERSION });
+    }
+    if (req.method !== "POST" || parts[0] !== "rooms") {
+      return json({ ok: false, status: "not_found", message: "Not found." }, 404);
+    }
+    const body = await readBody(req);
+    if (!body) return json({ ok: false, status: "bad_request", message: "Send a small JSON object." }, 400);
+    const test = isTest(req, env);
+
+    // POST /rooms  -> new room, caller is host
+    if (parts.length === 1) {
+      if (!test && (await limited(env, req, "create"))) return json({ ok: false, status: "rate_limited", message: "Too many new rooms, wait a minute." }, 429);
+      const name = cleanName(body.name);
+      if (!name) return json({ ok: false, status: "bad_name", message: "A display name is needed." }, 400);
+      const t = test && body.test && typeof body.test === "object" ? (body.test as Record<string, unknown>) : null;
+      for (let i = 0; i < 6; i++) {
+        const code = randomCode(randInt);
+        const r = await (env.ROOMS.getByName(code) as unknown as Room).create({
+          code, name, hook: body.webhook, key: body.key,
+          test: t ? {
+            turn_s: Number(t.turn_s) || undefined, grace_s: Number(t.grace_s) || undefined,
+            idle_s: Number(t.idle_s) || undefined,
+            secrets: Array.isArray(t.secrets) ? t.secrets.map(String) : undefined,
+          } : null,
+        });
+        if (r.body.status !== "exists") return reply(r);
+      }
+      return json({ ok: false, status: "busy", message: "Couldn't find a free code, try again." }, 503);
+    }
+
+    const code = normalizeCode(parts[1]);
+    if (!isCode(code)) return json({ ok: false, status: "bad_code", message: `Room codes are ${CODE_LEN} letters and digits, like K7P3.` }, 404);
+    const stub = env.ROOMS.getByName(code) as unknown as Room; // RPC stub, typed as the class
+    const action = parts[2] ?? "state";
+    switch (action) {
+      case "join": {
+        if (!test && (await limited(env, req, "join"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);
+        const name = cleanName(body.name);
+        if (!name) return json({ ok: false, status: "bad_name", message: "A display name is needed." }, 400);
+        return reply(await stub.join(name, body.webhook, body.key));
+      }
+      case "state": return reply(await stub.state(body.token));
+      case "start": return reply(await stub.start(body.token));
+      case "guess": return reply(await stub.guess(body.token, body.word));
+      case "vote": return reply(await stub.vote(body.token));
+      case "leave": return reply(await stub.leave(body.token));
+      case "webhook": return reply(await stub.setHook(body.token, body.webhook, body.key));
+      case "_destroy":
+        if (!test) break;
+        return reply(await stub.testDestroy());
+    }
+    return json({ ok: false, status: "not_found", message: "Not found." }, 404);
+  },
+} satisfies ExportedHandler<Env>;

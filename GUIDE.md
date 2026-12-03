@@ -48,6 +48,24 @@ The first player to call the word wins **3 points per letter + 10** (a 6-letter 
 
 Stuck? Type `vote cancel`. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word and starts a new one, no winner.
 
+## Play with friends (shared game)
+
+Each friend plays from their own Nota, and everyone sees the same board.
+
+    new shared game   you get a room code, like K7P3. Send it to your friends.
+    join K7P3         your friends type this to their own Nota (2 to 8 players).
+    start             the host starts when everyone's in.
+    board             see the board and whose turn it is.
+    leave             leave the room and go back to solo games.
+
+- **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
+- **Your turn.** Type words for clues, as many as you like. A word of the full length is your call: right wins, wrong ends your turn.
+- **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
+- **Timer.** Each turn is 5 minutes. Then you get a "1 minute left" note, and after 6 minutes the turn passes to the next player.
+- **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then.
+- **Ending a round.** First right call wins 3 points per letter + 10. `vote cancel` ends the round when more than half of the players vote. The host types `start` for another round; the room keeps its own scores.
+- Rooms close after 24 hours with no moves. The server only keeps display names, the board and the room's scores.
+
 ## Tips
 
 - Short words are great for testing a few letters at a time: `at`.
@@ -67,3 +85,7 @@ By playing you agree to `TERMS.md`. © Nota, all rights reserved.
 3. **Keep the dated record**: `CHANGELOG.md`, git history, and the files in this repo. Don't delete early history.
 4. **Rules are not protected by copyright**, only their wording and the code are. Game mechanics are hard to protect on their own. Your real moat is the name, the art, the polish, and shipping first. A patent is possible but rarely worth it for a word game.
 5. Before an app: replace or license the secret-word source (see `data/SOURCES.md`), and have a lawyer review the license, terms and a privacy policy that fits the App Store.
+
+**Shared-game server.** Runs on your Cloudflare account (free plan) as the Worker `nota-server`: `https://nota-server.openarmyqa.workers.dev`. Code in `server/` (see `server/README.md`). It stores display names, boards, room scores and each player's turn-alert webhook URL and key, and deletes a room after 24 hours idle. Free-plan ceilings: 100,000 Worker requests and 100,000 Durable Object requests a day (each move is 1 of each, each timer tick 1 DO request), which is thousands of games a day.
+
+**Turn alerts for your own Nota.** Create a routine in Nota with a webhook trigger (name "Nota turn alerts"), then paste its webhook URL and sender key into Nota's chat and ask it to turn on turn alerts. Friends who install Nota from your template do the same in their own copy.

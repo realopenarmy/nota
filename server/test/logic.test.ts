@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CODE_ALPHABET, checkWord, cleanKey, cleanName, clue, isCode, nextSeat, pickSecret, randomCode,
+  uniqueName, validWebhookUrl, votesNeeded, winPoints,
+} from "../src/logic.ts";
+
+const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
+
+test("clue matches the Python engine (A multiset, B same slot)", () => {
+  assert.deepEqual(clue("PLANT", "ANT"), [3, 0]);
+  assert.deepEqual(clue("PLANT", "PLANE"), [4, 4]);
+  assert.deepEqual(clue("WATER", "WA"), [2, 2]);
+  assert.deepEqual(clue("WATER", "PLAY"), [1, 0]);
+  assert.deepEqual(clue("STEEP", "EEE"), [2, 1]);
+});
+
+test("winner scores 3 per letter + 10", () => {
+  assert.equal(winPoints("PLANT"), 25);
+  assert.equal(winPoints("CAT"), 19);
+});
+
+test("room codes use only unambiguous characters", () => {
+  for (const bad of "0O1IL2Z5S6G8B") assert.ok(!CODE_ALPHABET.includes(bad), bad);
+  let i = 0;
+  const code = randomCode((n) => (i++ * 7) % n);
+  assert.ok(isCode(code));
+  assert.ok(!isCode("K7P"));
+  assert.ok(!isCode("K0P3"));
+});
+
+test("word checks", () => {
+  assert.equal(checkWord("ANT", 5, BLOB), null);
+  assert.match(checkWord("PLANTS", 5, BLOB)!, /too long/);
+  assert.match(checkWord("ZZZQ", 5, BLOB)!, /isn't in my word list/);
+  assert.match(checkWord("AN-T", 5, BLOB)!, /Letters only/);
+});
+
+test("names: cleaned, capped, deduplicated", () => {
+  assert.equal(cleanName("  Ana\u200b \n Bee "), "Ana Bee");
+  assert.equal(cleanName(""), null);
+  assert.equal(Array.from(cleanName("x".repeat(50))!).length, 24);
+  assert.equal(uniqueName("ana", ["Ana", "Ben"]), "ana 2");
+  assert.equal(uniqueName("Cy", ["Ana"]), "Cy");
+});
+
+test("cancel needs more than half of the players", () => {
+  assert.equal(votesNeeded(2), 2);
+  assert.equal(votesNeeded(3), 2);
+  assert.equal(votesNeeded(4), 3);
+  assert.equal(votesNeeded(8), 5);
+});
+
+test("turn order wraps", () => {
+  assert.equal(nextSeat(0, 3), 1);
+  assert.equal(nextSeat(2, 3), 0);
+});
+
+test("webhooks: https only, key accepts a pasted Bearer header", () => {
+  assert.equal(validWebhookUrl("http://x.example/h"), null);
+  assert.equal(validWebhookUrl("https://user:pw@x.example/h"), null);
+  assert.equal(validWebhookUrl("https://api2.cursor.sh/automations/webhook/abc"), "https://api2.cursor.sh/automations/webhook/abc");
+  assert.equal(validWebhookUrl("http://127.0.0.1/h", true), "http://127.0.0.1/h");
+  assert.equal(cleanKey("Authorization: Bearer crsr_abcdef123"), "crsr_abcdef123");
+  assert.equal(cleanKey("short"), null);
+  assert.equal(cleanKey(null), null);
+});
+
+test("secret pick avoids recent words when it can", () => {
+  const words = ["PLANT", "CRANE", "STONE"];
+  for (let i = 0; i < 20; i++) assert.notEqual(pickSecret(words, Math.random, new Set(["PLANT", "CRANE"])), "PLANT");
+  assert.ok(words.includes(pickSecret(words, Math.random, new Set(words))));
+});

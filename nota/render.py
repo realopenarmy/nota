@@ -212,7 +212,7 @@ def _fit(text: str, font, max_w: float) -> str:
 CX = BIND + (W - BIND) / 2  # optical centre of the page, right of the binding
 
 
-def _header(img, length: int | None, sub: str | None = "Shorter words are fine", y0=110):
+def _header(img, length: int | None, sub: str | None = "Shorter words are fine", y0=110, room: str | None = None):
     tf = title_font(96)
     tw = tf.getlength("Nota") / S
     tally_w, gap = 34, 28
@@ -220,9 +220,33 @@ def _header(img, length: int | None, sub: str | None = "Shorter words are fine",
     _tally(img, left + 4, y0 + 10, 38, SEAL, 2.6)
     _text(img, (left + tally_w + gap, y0), "Nota", tf, INK, "lm")
     if length:
-        _tracked(img, (CX, y0 + 86), f"{length} LETTERS", serif(18), MUTED, 4.2)
+        label = f"{length} LETTERS" + (f"  \u00b7  ROOM {room}" if room else "")
+        _tracked(img, (CX, y0 + 86), label, serif(18), MUTED, 4.2)
     if sub:
         _text(img, (CX, y0 + 126), sub, italic(24), DIM)
+
+
+def _players_strip(img, players: list[dict], cy: float) -> None:
+    """Shared games: every player's colour dot and name in turn order; whose turn it is is underlined in red."""
+    n = max(1, len(players))
+    nf = italic(23 if n <= 4 else 20, 460)
+    tf = italic(23 if n <= 4 else 20, 640)
+    max_name = max(60, (W - BIND - 120) / n - 46)
+    items = []
+    for p in players:
+        f = tf if p.get("turn") else nf
+        name = _fit(p["name"], f, max_name)
+        items.append((p, name, f, f.getlength(name) / S))
+    gap = 34
+    total = sum(24 + w for *_, w in items) + gap * (len(items) - 1)
+    x = CX - total / 2
+    d = ImageDraw.Draw(img)
+    for p, name, f, w in items:
+        d.ellipse([x * S, (cy - 8) * S, (x + 16) * S, (cy + 8) * S], fill=_hex(p["color"]))
+        _text(img, (x + 24, cy), name, f, SEAL if p.get("turn") else MUTED, "lm")
+        if p.get("turn"):
+            d.line([((x + 24) * S, (cy + 17) * S), ((x + 24 + w) * S, (cy + 17) * S)], fill=SEAL, width=int(2.4 * S))
+        x += 24 + w + gap
 
 
 def _footer(img, h, hint="type any word  \u00b7  vote cancel"):
@@ -290,7 +314,10 @@ def render_board(spec: dict, path: Path) -> Path:
     h = max(1080, body_end + 200 + (230 if not shown else 0))
     h = -(-h // 60) * 60  # round up so the paper cache stays small
     img = _paper(h)
-    _header(img, n)
+    players = spec.get("players")
+    _header(img, n, None if players else "Shorter words are fine", room=spec.get("room"))
+    if players:
+        _players_strip(img, players, 236)
     d = ImageDraw.Draw(img)
     rule_y = 274
     half = max(300, G["tiles_w"] / 2 + 40)
@@ -335,7 +362,7 @@ def render_board(spec: dict, path: Path) -> Path:
             _tile(L, tbox(c, top), letter, lf)
         _text(img, (G["clue_x"] + G["clue_w"] / 2, cy - 2), f"{r['a']}\u2013{r['b']}", cf, SEAL)
     img = L.flatten(img)
-    _footer(img, h)
+    _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"))
     return _finish(img, path)
 
 
@@ -406,7 +433,7 @@ def render_winner(spec: dict, path: Path) -> Path:
     n, p, pl = len(spec["word"]), spec["probes"], spec.get("players", 1)
     line = f"{n} letters  \u00b7  {p} guess{'es' if p != 1 else ''}  \u00b7  {pl} player{'s' if pl != 1 else ''}"
     _text(img, (CX, py + 178), line, italic(28), DIM)
-    _footer(img, h, "type new game to play again")
+    _footer(img, h, spec.get("hint", "type new game to play again"))
     return _finish(img, path)
 
 
@@ -422,8 +449,8 @@ def render_cancelled(spec: dict, path: Path) -> Path:
     _text(img, (CX, y + 120), f"by vote  \u00b7  {v} of {a} active player{'s' if a != 1 else ''}", italic(30, 450), MUTED)
     pr = spec["probes"]
     _text(img, (CX, y + 170), f"{pr} guess{'es' if pr != 1 else ''} made", italic(26), DIM)
-    _text(img, (CX, y + 270), "A new game has started.", italic(30, 480), SEAL)
-    _footer(img, h, "type any word  \u00b7  vote cancel")
+    _text(img, (CX, y + 270), spec.get("note", "A new game has started."), italic(30, 480), SEAL)
+    _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"))
     return _finish(img, path)
 
 
@@ -463,6 +490,8 @@ RENDERERS = {"board": render_board, "winner": render_winner, "cancelled": render
 
 def image_path(chat_key: str, spec: dict) -> Path:
     tag = {"board": f"board-{len(spec.get('rows', []))}"}.get(spec["kind"], spec["kind"])
+    if spec.get("tag"):
+        tag += f"-{spec['tag']}"
     return renders_dir() / chat_key / f"{spec['game']}-{tag}.{IMAGE_FORMAT}"
 
 

@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""End-to-end check of shared games against a running Nota server (not part of the pytest run).
+
+Three players, each with their own state dir (= their own Nota bot), drive the real `nota` CLI.
+Turn alerts go to a request capture: a local HTTP listener (--local, for `wrangler dev`) or the
+test-only capture Worker (--capture URL --read-key K).
+
+    NOTA_TEST_KEY=... python tests/e2e_shared.py --server http://127.0.0.1:8787 --local
+    NOTA_TEST_KEY=... python tests/e2e_shared.py --server https://nota-server.<sub>.workers.dev \
+        --capture https://nota-hooktest.<sub>.workers.dev --read-key ...
+"""
+from __future__ import annotations
+
+import argparse
+import http.server
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TURN_S, GRACE_S = 8, 4
+UA = "nota-e2e"  # Cloudflare refuses the default Python-urllib agent (error 1010)
+RESULTS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> bool:
+    RESULTS.append((name, bool(ok), detail))
+    print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail and not ok else ""), flush=True)
+    return ok
+
+
+class Hooks:
+    """Collects webhook POSTs per player."""
+
+    def __init__(self, args, run_id: str):
+        self.args, self.run_id = args, run_id
+        self.local: dict[str, list] = {}
+        if args.local:
+            hooks = self
+
+            class H(http.server.BaseHTTPRequestHandler):
+                def do_POST(self):
+                    body = self.rfile.read(int(self.headers.get("content-length", 0))).decode()
+                    hooks.local.setdefault(self.path.rsplit("/", 1)[-1], []).append(
+                        {"auth": self.headers.get("authorization"), "body": body})
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+
+                def log_message(self, *a):
+                    pass
+
+            self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+            threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+            self.base = f"http://127.0.0.1:{self.srv.server_port}/h"
+        else:
+            self.base = args.capture.rstrip("/") + "/h"
+
+    def url(self, who: str) -> str:
+        return f"{self.base}/{self.run_id}-{who}"
+
+    def events(self, who: str) -> list[dict]:
+        if self.args.local:
+            raw = self.local.get(f"{self.run_id}-{who}", [])
+        else:
+            req = urllib.request.Request(f"{self.url(who)}?k={self.args.read_key}", headers={"user-agent": UA})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                raw = json.loads(r.read())
+        out = []
+        for e in raw:
+            body = json.loads(e["body"])
+            out.append({"auth": e.get("auth"), "body": body, **body["nota_event"]})
+        return out
+
+    def wait(self, who: str, type_: str, n: int = 1, timeout: float = 20) -> list[dict]:
+        end = time.time() + timeout
+        while time.time() < end:
+            got = [e for e in self.events(who) if e["type"] == type_]
+            if len(got) >= n:
+                return got
+            time.sleep(0.5)
+        return [e for e in self.events(who) if e["type"] == type_]
+
+    def clear(self, who: str) -> None:
+        if self.args.local:
+            self.local.pop(f"{self.run_id}-{who}", None)
+        else:
+            req = urllib.request.Request(f"{self.url(who)}?k={self.args.read_key}", method="DELETE", headers={"user-agent": UA})
+            urllib.request.urlopen(req, timeout=10).read()
+
+
+class Player:
+    def __init__(self, name: str, base: Path, server: str, env_extra: dict):
+        self.name = name
+        self.env = dict(os.environ, NOTA_STATE=str(base / name / "state"), NOTA_RENDERS=str(base / name / "renders"),
+                        NOTA_SERVER=server, **env_extra)
+        self.n = 0
+
+    def nota(self, *args: str) -> dict:
+        r = subprocess.run([str(ROOT / "bin" / "nota"), *args], env=self.env, capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            raise RuntimeError(r.stderr)
+        return json.loads(r.stdout)
+
+    def say(self, text: str) -> dict:
+        self.n += 1
+        return self.nota("say", "--chat", "main", "--player", self.name, "--msg", f"m{self.n}", text)
+
+    def event(self, payload: dict) -> dict:
+        return self.nota("event", "--chat", "main", json.dumps(payload))
+
+
+def raw(server: str, path: str, body: dict, key: str | None = None) -> tuple[int, dict]:
+    h = {"content-type": "application/json", "user-agent": UA}
+    if key:
+        h["x-nota-test-key"] = key
+    req = urllib.request.Request(server + path, data=json.dumps(body).encode(), headers=h, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--server", required=True)
+    ap.add_argument("--local", action="store_true")
+    ap.add_argument("--capture")
+    ap.add_argument("--read-key")
+    args = ap.parse_args()
+    key = os.environ["NOTA_TEST_KEY"]
+    server = args.server.rstrip("/")
+    run_id = secrets.token_hex(3)
+    hooks = Hooks(args, run_id)
+    tmp = Path(tempfile.mkdtemp(prefix="nota-e2e-"))
+    test_env = {"NOTA_TEST_KEY": key, "NOTA_TEST_TIMERS": f"{TURN_S},{GRACE_S},3600",
+                "NOTA_TEST_SECRETS": "PLANT,CRANE,STONE"}
+    ana, ben, cy = (Player(n, tmp, server, test_env) for n in ("Ana", "Ben", "Cy"))
+    rooms: list[str] = []
+
+    for p in (ana, ben, cy):
+        r = p.nota("webhook", "set", "--url", hooks.url(p.name), "--key", f"Bearer test-key-{p.name.lower()}-123")
+        check(f"webhook saved for {p.name}", r["status"] == "ok" and r["key"])
+
+    # --- room, joins, lobby ---
+    r = ana.say("new shared game")
+    code = r.get("room")
+    check("host creates room with a 4-char code", r["status"] == "shared_created" and code and len(code) == 4, str(r))
+    rooms.append(code)
+    r = ben.say(f"join {code.lower()}")
+    check("Ben joins with lowercase code", r["status"] == "shared_joined", str(r))
+    r = cy.say(f"join {code}")
+    check("Cy joins", r["status"] == "shared_joined", str(r))
+    j = hooks.wait("Ana", "player_joined", 2)
+    check("host gets player_joined x2", len(j) == 2, str(j))
+    check("webhook carries Bearer key", j and j[0]["auth"] == "Bearer test-key-ana-123", str(j[:1]))
+    check("webhook body has context text", j and "context" in j[0]["body"], "")
+    r = ana.event(j[0]["body"])
+    check("nota event player_joined -> message", r["status"] == "player_joined" and "joined" in r["message"], str(r))
+    r = ana.event(j[0]["body"])
+    check("same event id twice -> ignored", r["status"] == "ignored", str(r))
+    r = ana.event({"nota_event": {"v": 1, "id": "x-1", "type": "your_turn", "room": "ZZZZ"}})
+    check("event for another room -> ignored", r["status"] == "ignored", str(r))
+    r = ben.say("hello there everyone")
+    check("chatter ignored in room", r["status"] == "ignored", str(r))
+    r = ben.say("table")
+    check("lone word before start is ignored", r["status"] == "ignored", str(r))
+    r = ben.say("start")
+    check("non-host can't start", r["status"] == "rejected" and "host" in r["message"], str(r))
+
+    # --- round 1: turn order, out of turn, probe, wrong call, nudge, skip, win ---
+    r = ana.say("start")
+    check("host starts; Ana's turn first", r["status"] == "started" and "Your turn, Ana" in r["message"] and r["images"], str(r))
+    gs = hooks.wait("Ben", "game_started")
+    check("others get game_started", bool(gs) and bool(hooks.wait("Cy", "game_started")), "")
+    r = ben.say("cat")
+    check("out of turn -> polite reply, no clue", r["status"] == "not_your_turn" and "Ana" in r["message"] and not r["images"], str(r))
+    r = ana.say("ant")
+    check("Ana probes ANT (vs PLANT) -> 3-0, still her turn", r["status"] == "probed" and "3\u20130" in r["message"] and "Still your turn" in r["message"], str(r))
+    r = ana.say("zzzq")
+    check("non-word rejected without using the turn", r["status"] == "rejected", str(r))
+    r = ana.say("ant")
+    check("repeat word -> repeat", r["status"] == "repeat", str(r))
+    r = ana.say("plane")
+    check("full-length wrong call ends Ana's turn -> Ben", r["status"] == "wrong_call" and "Ben's turn" in r["message"], str(r))
+    t0 = time.time()
+    yt = hooks.wait("Ben", "your_turn")
+    check("Ben gets your_turn", len(yt) == 1, str(yt))
+    r = ben.event(yt[-1]["body"])
+    check("nota event your_turn -> 'Your turn' + board", r["status"] == "your_turn" and "Your turn, Ben" in r["message"] and r["images"], str(r))
+    r = ana.say("lap")
+    check("Ana now out of turn", r["status"] == "not_your_turn" and "Ben" in r["message"], str(r))
+    nudge = hooks.wait("Ben", "one_minute_left", timeout=TURN_S + 15)
+    check(f"Ben nudged after ~{TURN_S}s", bool(nudge), "")
+    if nudge:
+        el = nudge[0]["at"] / 1000 - t0
+        check("nudge timing about right", TURN_S - 1.5 <= el <= TURN_S + 8, f"{el:.1f}s")
+        r = ben.event(nudge[0]["body"])
+        check("nota event one_minute_left -> message", r["status"] == "one_minute_left" and "1 minute left" in r["message"], str(r))
+    skipped = hooks.wait("Ben", "turn_skipped", timeout=GRACE_S + 15)
+    check(f"Ben skipped after ~{TURN_S + GRACE_S}s", bool(skipped), "")
+    if skipped:
+        el = skipped[0]["at"] / 1000 - t0
+        check("skip timing about right", TURN_S + GRACE_S - 1.5 <= el <= TURN_S + GRACE_S + 8, f"{el:.1f}s")
+        r = ben.event(skipped[0]["body"])
+        check("nota event turn_skipped -> message", r["status"] == "turn_skipped" and "skipped" in r["message"], str(r))
+    yc = hooks.wait("Cy", "your_turn")
+    check("Cy gets your_turn after the skip", bool(yc) and yc[-1].get("after_skip") == "Ben", str(yc))
+    if yc:
+        r = cy.event(yc[-1]["body"])
+        check("Cy's turn message mentions Ben ran out of time", "Ben ran out of time" in r["message"], str(r))
+    if nudge:
+        r = ben.event(nudge[0]["body"] | {"nota_event": nudge[0]["body"]["nota_event"] | {"id": "replayed-1"}})
+        check("stale one_minute_left (no longer his turn) -> ignored", r["status"] == "ignored", str(r))
+    r = cy.say("plant")
+    check("Cy calls PLANT -> wins", r["status"] == "won" and "+25" in r["message"] and r["images"], str(r))
+    go = hooks.wait("Ana", "game_over")
+    check("others get game_over", bool(go) and go[0]["winner"] == "Cy" and go[0]["word"] == "PLANT", str(go))
+    check("winner gets no game_over wake for own win", not hooks.events("Cy") or not [e for e in hooks.events("Cy") if e["type"] == "game_over"], "")
+    if go:
+        r = ana.event(go[0]["body"])
+        check("nota event game_over -> winner card", r["status"] == "game_over" and "Cy called it" in r["message"] and r["images"], str(r))
+    r = ana.say("scores")
+    check("room scores", r["status"] == "scores" and "Cy  25 pts" in r["message"], str(r))
+    r = ana.say("board")
+    check("board after the round shows the word", "PLANT" in r["message"], str(r))
+
+    # --- round 2: cancel vote ---
+    r = ana.say("start")
+    check("round 2 starts", r["status"] == "started", str(r))
+    r = ana.say("vote cancel")
+    check("1 vote of 2 needed", r["status"] == "vote_recorded" and "1 of 2" in r["message"], str(r))
+    r = ben.say("vote cancel")
+    check("2nd vote passes, word shown", r["status"] == "cancelled" and "CRANE" in r["message"] and r["images"], str(r))
+    go = hooks.wait("Cy", "game_over", 1)
+    check("Cy gets game_over (cancelled)", len(go) == 1 and go[-1]["status"] == "cancelled", str(go))
+
+    # --- leave ---
+    r = cy.say("leave")
+    check("Cy leaves", r["status"] == "left", str(r))
+    pl = hooks.wait("Ana", "player_left")
+    check("others get player_left", bool(pl) and pl[0]["left"] == "Cy", str(pl))
+    r = cy.say("table")
+    check("after leaving, Cy's lone word is solo again (ignored, no solo game)", r["status"] == "ignored", str(r))
+    r = ana.say("start")
+    check("round 3 with 2 players", r["status"] == "started", str(r))
+    r = ana.say("leave")
+    check("host leaves mid-game", r["status"] == "left", str(r))
+    go = hooks.wait("Ben", "game_over", 2)
+    check("Ben gets game_over (abandoned)", go and go[-1]["status"] == "abandoned", str(go[-1:] if go else go))
+    r = ben.say("board")
+    check("Ben is host now and sees the word", "Ben types start" in r["message"] and "STONE" in r["message"], str(r))
+    r = ben.say("leave")
+    check("last player leaves -> room closes", r["status"] == "left", str(r))
+    c, b = raw(server, f"/rooms/{code}/join", {"name": "Late"}, key)
+    check("closed room can't be joined", c == 404, str(b))
+
+    # --- max players ---
+    c, b = raw(server, "/rooms", {"name": "Host"}, key)
+    code2 = b.get("code")
+    rooms.append(code2)
+    codes = [raw(server, f"/rooms/{code2}/join", {"name": "P"}, key)[0] for _ in range(8)]
+    check("8 players max (7 joins ok, 8th refused)", codes[:7] == [201] * 7 and codes[7] == 409, str(codes))
+
+    # --- secret never leaks while active; names deduped ---
+    c, b = raw(server, "/rooms", {"name": "Dup"}, key)
+    code3, tok = b["code"], b["token"]
+    rooms.append(code3)
+    c, b2 = raw(server, f"/rooms/{code3}/join", {"name": "dup", "webhook": "https://example.invalid/x", "key": "k" * 20}, key)
+    check("duplicate name gets a suffix", b2["state"]["you"] == "dup 2", str(b2.get("state", {}).get("you")))
+    raw(server, f"/rooms/{code3}/start", {"token": tok}, key)
+    c, b = raw(server, f"/rooms/{code3}/state", {"token": tok}, key)
+    blob = json.dumps(b)
+    check("state never includes the secret or anyone's webhook", b["state"]["status"] == "active" and "example.invalid" not in blob and "secret" not in blob, "")
+    c, b = raw(server, f"/rooms/{code3}/join", {"name": "x", "webhook": "http://insecure.example/x"}, key) if not args.local else (400, {})
+    check("non-https webhook refused", c == 400, str(b))
+    c, b = raw(server, f"/rooms/{code3}/state", {"token": "nope" * 8}, key)
+    check("bad token refused", c == 401, str(b))
+
+    # --- rate limit ---
+    codes = [raw(server, f"/rooms/{code3}/state", {"token": tok}, key)[0] for _ in range(32)]
+    check("30 requests/min per player, then 429", 429 in codes and codes.count(200) <= 30, str(codes[-5:]))
+
+    # --- idle expiry ---
+    c, b = raw(server, "/rooms", {"name": "Idle", "test": {"idle_s": 6}}, key)
+    code4, tok4 = b["code"], b["token"]
+    time.sleep(12)
+    c, b = raw(server, f"/rooms/{code4}/state", {"token": tok4}, key)
+    check("idle room expires", c == 404 and b.get("status") == "no_room", f"{c} {b}")
+
+    # --- cleanup ---
+    for rc in rooms:
+        raw(server, f"/rooms/{rc}/_destroy", {}, key)
+    for p in ("Ana", "Ben", "Cy"):
+        try:
+            hooks.clear(p)
+        except Exception:
+            pass
+    fails = [n for n, ok, _ in RESULTS if not ok]
+    print(f"\n{len(RESULTS) - len(fails)}/{len(RESULTS)} checks passed" + (f"; failed: {fails}" if fails else ""))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

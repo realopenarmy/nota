@@ -12,11 +12,16 @@ import time
 
 from . import game
 from . import rules
+from . import shared
 from .paths import HOME
 from .store import chat_key, locked_chat
 
 COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
 SAY_PATTERNS = [
+    (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)\s*[.!]*\s*$", re.I), "shared_new"),
+    (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
+    (re.compile(r"^\s*start(\s+game)?\s*[.!]*\s*$", re.I), "start"),
+    (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     (re.compile(r"^\s*new(\s+game)?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
     (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board"),
@@ -37,8 +42,9 @@ def parse(text: str) -> tuple[str, str | None] | None:
     command "guess" is an explicit `probe`/`call` prefix; "bare" is a lone word that
     only counts when a game is running (see run)."""
     for rx, cmd in SAY_PATTERNS:
-        if rx.match(text):
-            return cmd, None
+        m = rx.match(text)
+        if m:
+            return cmd, (m.group(1) if cmd == "shared_join" else None)
     m = PREFIXED.match(text)
     if m:
         return "guess", m.group(1)
@@ -55,8 +61,77 @@ def now_ts(arg: float | None) -> float:
     return float(env) if env else time.time()
 
 
+SHARED_ONLY = ("start", "leave")
+# words that are also commands in a shared room; in solo play they stay plain guesses
+COMMAND_WORDS = {"start": "START", "leave": "LEAVE"}
+
+
+def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dict:
+    """Route a parsed chat command when this chat is in a shared room (or is joining/creating one)."""
+    if cmd in ("shared_new", "shared_join") and not player:
+        raise SystemExit("--player is required")
+    if cmd == "shared_new":
+        return shared.create(chat, player)
+    if cmd == "shared_join":
+        return shared.join(chat, player, word or "")
+    if cmd == "start":
+        return shared.start(chat)
+    if cmd == "leave":
+        return shared.leave(chat)
+    if cmd == "new":
+        room = shared.current_room(chat)
+        return {"status": "in_room", "renders": [],
+                "message": f"You're in shared game {room}. Type start for a new round (host), or leave to play solo here."}
+    if cmd == "vote":
+        return shared.vote(chat)
+    if cmd == "board":
+        return shared.status(chat)
+    if cmd == "scores":
+        return shared.scores(chat)
+    if cmd in ("rules", "help"):
+        return {"status": "rules", "message": shared.SHARED_RULES, "renders": []}
+    if cmd in ("bare", "guess"):
+        w = word or ""
+        if cmd == "bare" and not rules.is_word(w) and w.lower() in CHATTER:
+            return {"status": "ignored", "message": "", "renders": []}
+        return shared.guess(chat, w, bare=(cmd == "bare"))
+    raise SystemExit(f"unknown command {cmd}")
+
+
+def finish(res: dict, chat: str, cmd: str) -> dict:
+    key = chat_key(chat)
+    specs = res.get("renders", [])
+    if specs:
+        from . import render  # PIL/numpy only when there is a picture to draw
+        images = [str(render.render(key, spec)) for spec in specs]
+    else:
+        images = []
+    out = {k: v for k, v in res.items() if k != "renders"}
+    out["command"] = cmd
+    out["images"] = images
+    out["image"] = images[0] if images else None
+    return out
+
+
 def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: float | None = None,
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
+    in_room = shared.current_room(chat) is not None
+    if cmd in SHARED_ONLY and not in_room:
+        cmd, word = "bare", COMMAND_WORDS[cmd]  # plain word in solo play, exactly as before
+    if in_room or cmd in ("shared_new", "shared_join"):
+        prior = shared.seen_get(chat, msg_id) if msg_id else None
+        if prior is not None:
+            return finish(dict(prior, duplicate=True), chat, cmd)
+        try:
+            res = run_shared(cmd, chat, player, word)
+        except shared.ServerError:
+            res = {"status": "error", "renders": [],
+                   "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
+        if res.get("status") == "ignored":
+            return {"status": "ignored", "message": "", "images": [], "image": None, "command": cmd}
+        if msg_id and res.get("status") != "error":
+            shared.seen_put(chat, msg_id, res)
+        return finish(res, chat, cmd)
     t = now_ts(now)
     rng = random.Random(seed) if seed is not None else None
     if cmd == "probe" or cmd == "call":  # old names for guess
@@ -92,18 +167,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                     if len(seen) > game.SEEN_CAP:
                         for k in list(seen)[: len(seen) - game.SEEN_CAP]:
                             del seen[k]
-    key = chat_key(chat)
-    specs = res.get("renders", [])
-    if specs:
-        from . import render  # PIL/numpy only when there is a picture to draw
-        images = [str(render.render(key, spec)) for spec in specs]
-    else:
-        images = []
-    out = {k: v for k, v in res.items() if k != "renders"}
-    out["command"] = cmd
-    out["images"] = images
-    out["image"] = images[0] if images else None
-    return out
+    return finish(res, chat, cmd)
 
 
 def main(argv=None) -> int:
@@ -138,6 +202,14 @@ def main(argv=None) -> int:
     sp.add_argument("text")
     sp = sub.add_parser("avatar", help="render avatar.png")
     sp.add_argument("--out", default=str(HOME / "avatar.png"))
+    sp = sub.add_parser("event", help="handle a shared-game webhook wake; prints the message to post")
+    sp.add_argument("--chat", required=True)
+    sp.add_argument("payload", help="the webhook JSON body (or just its nota_event object); - reads it from stdin")
+    sp = sub.add_parser("webhook", help="save this Nota's turn-alert webhook (owner only)")
+    sp.add_argument("action", choices=("set", "show", "clear"))
+    sp.add_argument("--url")
+    sp.add_argument("--key", help="the routine's sender key; a leading 'Bearer ' is fine")
+    sp = sub.add_parser("server", help="show the shared-game server URL")
     sub.add_parser("version")
     sub.add_parser("warm", help="pre-draw paper backgrounds (install.sh does this)")
 
@@ -153,6 +225,29 @@ def main(argv=None) -> int:
         out = {"status": "ok", "image": str(render.render_avatar(Path(a.out)))}
     elif a.cmd in ("rules", "help"):
         out = run("rules", "-", None)
+    elif a.cmd == "event":
+        try:
+            res = shared.event(a.chat, sys.stdin.read() if a.payload == "-" else a.payload)
+        except shared.ServerError:
+            res = {"status": "ignored", "message": "", "renders": [], "error": "server unreachable"}
+        out = finish(res, a.chat, "event") if res["status"] != "ignored" else {
+            "status": "ignored", "message": "", "images": [], "image": None, **{k: v for k, v in res.items() if k not in ("status", "message", "renders")}}
+    elif a.cmd == "webhook":
+        if a.action == "set":
+            if not a.url:
+                raise SystemExit("--url is required")
+            key = a.key
+            if key:
+                key = re.sub(r"^\s*(authorization:\s*)?bearer\s+", "", key, flags=re.I).strip()
+            out = shared.set_webhook(None, a.url.strip(), key)
+        elif a.action == "clear":
+            out = shared.set_webhook(None, None, None)
+        else:
+            h = shared.load_webhook()
+            out = {"status": "ok", "webhook": bool(h), "url_host": (h["url"].split("/")[2] if h else None),
+                   "key": bool(h and h.get("key"))}
+    elif a.cmd == "server":
+        out = {"status": "ok", "server": shared.server_url()}
     elif a.cmd == "say":
         parsed = parse(a.text)
         if not parsed:
