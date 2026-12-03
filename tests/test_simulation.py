@@ -22,7 +22,12 @@ def test_simulation_end_to_end(tmp_path):
     pngs = [p for p in r.rglob("*.*") if p.suffix in (".png", ".jpg") if "_cache" not in p.parts]
     names = {p.name for p in pngs}
     assert {"g1-winner.jpg", "g1-cancelled.jpg", "g1-board-15.jpg"} <= names
+    from nota import render as nota_render
     for p in pngs:
         with Image.open(p) as im:
-            assert im.width == 1080
+            if "board" in p.name:
+                assert im.width == nota_render.BOARD_W
+                assert im.height <= nota_render.MAX_PAPER_H
+            else:
+                assert im.width == 1080
     assert (tmp_path / "samples" / "avatar.png").exists()

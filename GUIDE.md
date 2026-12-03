@@ -68,6 +68,7 @@ Each friend plays from their own Nota, and everyone sees the same board.
 
 ## Tips
 
+- The board is a wide card, so the letters are readable in the chat without opening the picture.
 - Short words are great for testing a few letters at a time: `at`.
 - Compare two guesses that differ by one letter to find out about that letter.
 - Calls are free too, so call as soon as you're fairly sure.

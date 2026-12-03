@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.2
+
+The board is now a wider, shorter card with bigger letters, so you can read it in the chat without tapping the picture.
+
+- **Wider card.** Boards are 1600 px across and cropped to the guesses on them (near-square once a few rows are down, landscape at the start), so a phone chat can show them at the bubble's full width. Tiles, letters, player names and the A–B clue are much larger. The empty slots at the top are gone; the header and footer are tighter. If a game runs long, the latest 8 guesses stay on the board and older ones are noted above.
+- Shared-game boards use the same layout, with the player list and whose turn it is in the header.
+- Winner and cancelled cards are unchanged. Paper is still pre-drawn by `nota warm`. A guess still lands in about 0.3 s (a little more once the board is full).
+
 ## 2026-12-03.1
 
 You can now play one game with friends who have their own Nota: type new shared game, share the room code, and take 5-minute turns.
