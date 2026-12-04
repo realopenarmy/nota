@@ -2,6 +2,12 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.7
+
+Vote cancel in a shared room no longer crashes when no round is in play.
+
+- **vote.** `vote cancel` (or `vote`) in a shared lobby or after a round ends replies with the room status. It had copied a check from guesses that used a name that does not exist, and the engine crashed instead of replying.
+
 ## 2026-12-03.6
 
 Setup now lives in the repo, existing bots can turn on invites after an update, and you can report a problem from the guide.

@@ -618,8 +618,6 @@ def vote(chat: str) -> dict:
     st = body["state"]
     s = body["status"]
     if s == "no_game":
-        if bare and st.get("status") != "over":
-            return _res("ignored", "")
         return _res("no_game", _status_text(st))
     if s == "vote_recorded":
         lead = f"{st['you']} already voted" if body.get("already") else f"{st['you']} votes to cancel"

@@ -456,3 +456,40 @@ def test_setup_status_records_asked_and_skipped(fake):
     r = shared.setup_status(handle_offer="skipped")
     assert r["handle_offer"] == "skipped" and r["ask_handle"] is False
     assert shared.setup_status(handle_offer="nope")["status"] == "rejected"
+
+
+def test_vote_in_a_shared_room_never_references_bare(fake):
+    """vote() used to copy guess()'s `bare` check and crash with NameError."""
+    join_room(fake)
+    lobby = state(status="lobby", turn=None, length=None, you="Ana", host="Ana")
+    # lobby (no game, not over): an explicit vote must reply, not go quiet or crash
+    fake.replies["vote"] = (200, {"ok": True, "status": "no_game", "state": lobby})
+    for text in ("vote cancel", "Vote cancel", "vote", "vote new"):
+        if cli.parse(text) is None or cli.parse(text)[0] != "vote":
+            assert text == "vote new" and cli.parse(text) is None
+            continue
+        r = say(text)
+        assert r["status"] == "no_game", (text, r)
+        assert "Room K7P3" in r["message"]
+        assert fake.calls[-1][0] == "/rooms/K7P3/vote"
+
+    # active game: first vote is recorded
+    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2,
+                                  "players": 2, "already": False, "state": state()})
+    r = say("vote cancel")
+    assert r["status"] == "vote_recorded" and "1 of 2" in r["message"]
+
+    # passing vote ends the round
+    last = {"status": "cancelled", "word": "STONE", "votes": 2, "players": 2, "guesses": 3,
+            "round": 1, "endedAt": 1}
+    over = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
+    fake.replies["vote"] = (200, {"ok": True, "status": "cancelled", "state": over})
+    r = say("vote cancel")
+    assert r["status"] == "cancelled" and "STONE" in r["message"]
+
+    # vote after the round is over: status text, no crash
+    fake.replies["vote"] = (200, {"ok": True, "status": "no_game", "state": over})
+    r = say("vote cancel")
+    assert r["status"] == "no_game" and "STONE" in r["message"]
+    r = say("vote")
+    assert r["status"] == "no_game" and "The word was STONE" in r["message"]
