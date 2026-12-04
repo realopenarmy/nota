@@ -6,8 +6,9 @@ import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
   parseWordLength, uniqueName, validWebhookUrl, votesNeeded, winPoints,
-  INVITE_TTL_MS, MAX_HANDLES_PER_INVITE, addInvite, inviteBudget, inviteResultStatus, nextHandleHook,
-  normalizeHandle, validOwnerKey, webhookOk, type Invite,
+  INVITE_TTL_MS, INVITE_WEBHOOK_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
+  addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
+  normalizeHandle, validOwnerKey, webhookLogLine, webhookOk, type Invite,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -21,10 +22,8 @@ export interface Env {
 export const DEFAULTS = { turnMs: 5 * 60_000, graceMs: 60_000, idleMs: 24 * 3600_000 };
 const RATE_PER_MIN = 30;
 const RECENT_SECRETS = 200;
-const INVITE_WEBHOOK_TIMEOUT_MS = 5000;
-// Turn-alert routines need time to boot, run `nota event`, and post the board.
-// A short abort cancels the run (20s still cut off the host's FROGS wake).
-const WEBHOOK_TIMEOUT_MS = 30_000;
+// Turn-alert and invite fetches use WEBHOOK_TIMEOUT_MS from logic.ts (~120s).
+// A shorter abort cancels a still-running routine (5s, 20s, and 30s all did).
 
 type Kind = "probe" | "call";
 interface Hook { url: string; key: string | null }
@@ -212,24 +211,45 @@ export class Room extends DurableObject<Env> {
     const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": String(event.id), "user-agent": "nota-server" };
     if (hook.key) headers.authorization = `Bearer ${hook.key}`;
     for (let attempt = 0; attempt < attempts; attempt++) {
+      const started = Date.now();
       try {
         const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(timeoutMs) });
-        if (webhookOk(res.status)) return true;
+        const ok = webhookOk(res.status);
+        console.log(webhookLogLine({ type: event.type, room: event.room, status: res.status, durationMs: Date.now() - started, ok }));
+        if (ok) return true;
         if (res.status < 500) return false; // 4xx: the hook rejected it; don't retry
-      } catch {
-        // network error or timeout: retry if attempts remain
+      } catch (err) {
+        const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
+        const status = name === "TimeoutError" || name === "AbortError" ? "timeout" : "error";
+        console.log(webhookLogLine({ type: event.type, room: event.room, status, durationMs: Date.now() - started, ok: false }));
       }
     }
     return false;
   }
 
-  private async deliver(out: Outgoing[]): Promise<void> {
-    // One attempt: a retry would cut off a routine that was still posting.
-    await Promise.all(out.filter((o) => o.to.hook).map(({ to, event }) => Room.post(to.hook!, event, 1)));
+  /** Throwaway object name for a webhook job. Room codes are 4 chars; handles start with @. */
+  private hookStub(eventId: unknown): Room {
+    const id = String(eventId ?? "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 80) || randHex(8);
+    return this.env.ROOMS.getByName(`#wh-${id}`) as unknown as Room;
+  }
+
+  // Run the fetch on this (delivery) object. waitUntil keeps it going if the room stops awaiting.
+  async hookDeliver(hook: Hook, event: Record<string, unknown>): Promise<boolean> {
+    const p = Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS);
+    this.ctx.waitUntil(p.then(() => undefined));
+    return p;
+  }
+
+  // Start the fetch and return at once so the room's output gate is not held.
+  async hookAccept(hook: Hook, event: Record<string, unknown>): Promise<void> {
+    this.ctx.waitUntil(Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS).then(() => undefined));
   }
 
   private send(out: Outgoing[]): void {
-    if (out.length) this.ctx.waitUntil(this.deliver(out));
+    const jobs = out.filter((o) => o.to.hook);
+    if (!jobs.length) return;
+    // Hand each wake to a delivery object and return; the room never awaits the webhook.
+    this.ctx.waitUntil(Promise.all(jobs.map(({ to, event }) => this.hookStub(event.id).hookAccept(to.hook!, event))));
   }
 
   private others(except: Player | null): Player[] {
@@ -504,11 +524,18 @@ export class Room extends DurableObject<Env> {
       const inv: Invite = { id: `inv-${r.code}-${randHex(5)}`, room: r.code, from: me.name, length: r.wordLength, at: now, exp: now + INVITE_TTL_MS };
       const res = await (this.env.ROOMS.getByName(`@${h}`) as unknown as Room).handleAddInvite(inv);
       const event = { v: 1, type: "invited", handle: h, ...inv };
-      // Await the wake (one attempt) so "sent" means a 2xx, not merely that the handle is claimed.
-      const delivered = res.hook ? await Room.post(res.hook, event, 1, INVITE_WEBHOOK_TIMEOUT_MS) : false;
+      // Quick 2xx check for "sent"; if it is still running after INVITE_WEBHOOK_WAIT_MS, say queued
+      // but leave the same fetch going (do not abort — that would cancel the routine).
+      const delivered = res.hook ? await this.deliverInvite(res.hook, event) : false;
       results.push({ handle: h, status: inviteResultStatus({ registered: res.registered, stored: res.stored, delivered }) });
     }
     return this.ok(me, "invited", { results, bad });
+  }
+
+  private async deliverInvite(hook: Hook, event: Record<string, unknown>): Promise<boolean> {
+    const task = this.hookStub(event.id).hookDeliver(hook, event);
+    const raced = await firstSettledOrWait(task, INVITE_WEBHOOK_WAIT_MS);
+    return raced.timedOut ? false : raced.value;
   }
 
   // ---------- handle records (objects named "@<handle>") ----------
@@ -614,7 +641,7 @@ export class Room extends DurableObject<Env> {
       out.push(this.ev("one_minute_left", p, { deadline: g.deadline, skip_at: g.skipAt }));
     }
     await this.save();
-    // Don't await delivery: a 30s webhook would block every other request on this room.
+    // Don't await delivery: a long webhook must not block every other request on this room.
     this.send(out);
   }
 }

@@ -3,8 +3,9 @@ import { test } from "node:test";
 import {
   CODE_ALPHABET, checkWord, cleanKey, cleanName, clue, isCode, nextSeat, pickSecret, randomCode,
   uniqueName, validWebhookUrl, votesNeeded, winPoints, lengthBounds, lengthError, parseWordLength,
-  INVITES_PER_ROOM_HOUR, MAX_PENDING_INVITES, addInvite, inviteBudget, inviteResultStatus,
-  nextHandleHook, normalizeHandle, validOwnerKey, webhookOk,
+  INVITES_PER_ROOM_HOUR, INVITE_WEBHOOK_WAIT_MS, MAX_PENDING_INVITES, WEBHOOK_TIMEOUT_MS,
+  addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus,
+  nextHandleHook, normalizeHandle, validOwnerKey, webhookLogLine, webhookOk,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -158,3 +159,49 @@ test("invite result: sent only after delivery, queued if stored", () => {
   assert.equal(inviteResultStatus({ registered: true, stored: false, delivered: false }), "busy");
   assert.equal(inviteResultStatus({ registered: true, stored: false, delivered: true }), "busy");
 });
+
+test("webhook abort is at least two minutes; invite reply check stays short", () => {
+  assert.equal(WEBHOOK_TIMEOUT_MS, 120_000);
+  assert.equal(INVITE_WEBHOOK_WAIT_MS, 5_000);
+  assert.ok(WEBHOOK_TIMEOUT_MS >= 120_000);
+  assert.ok(INVITE_WEBHOOK_WAIT_MS < WEBHOOK_TIMEOUT_MS);
+});
+
+test("webhook log is status and duration only", () => {
+  const line = webhookLogLine({
+    type: "your_turn",
+    room: "DXTU",
+    status: 200,
+    durationMs: 7447.6,
+    ok: true,
+  });
+  assert.equal(line, "nota webhook type=your_turn room=DXTU status=200 durationMs=7448 ok=true");
+  const dirty = webhookLogLine({
+    type: "your_turn https://hooks.example/secret",
+    room: "DXTU/?key=abc",
+    status: "timeout",
+    durationMs: 120_000,
+    ok: false,
+  });
+  assert.equal(dirty, "nota webhook type=your_turn room=DXTU status=timeout durationMs=120000 ok=false");
+  assert.ok(!dirty.includes("hooks.example"));
+  assert.ok(!dirty.includes("secret"));
+  assert.ok(!dirty.includes("abc"));
+  assert.equal(webhookLogLine({ type: "https://evil.example", room: "", status: "error", durationMs: 3, ok: false }),
+    "nota webhook type=unknown room=unknown status=error durationMs=3 ok=false");
+});
+
+test("firstSettledOrWait does not cancel the slower promise", async () => {
+  let finished = false;
+  const slow = new Promise<string>((resolve) => {
+    setTimeout(() => { finished = true; resolve("done"); }, 40);
+  });
+  const raced = await firstSettledOrWait(slow, 10);
+  assert.deepEqual(raced, { timedOut: true });
+  assert.equal(finished, false);
+  assert.equal(await slow, "done");
+  assert.equal(finished, true);
+  const fast = firstSettledOrWait(Promise.resolve("ok"), 50);
+  assert.deepEqual(await fast, { timedOut: false, value: "ok" });
+});
+

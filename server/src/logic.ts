@@ -210,3 +210,45 @@ export function inviteResultStatus(opts: { registered: boolean; stored: boolean;
   if (opts.stored) return "queued";
   return "busy";
 }
+
+/** How long the inviter waits for a 2xx before the reply says "queued". The fetch itself is not aborted. */
+export const INVITE_WEBHOOK_WAIT_MS = 5_000;
+/** Don't abort a turn-alert or invite fetch sooner than this. Aborting cancels a still-running routine. */
+export const WEBHOOK_TIMEOUT_MS = 120_000;
+
+/** Log line for a webhook attempt. Never includes a URL, key, or IP. */
+export function webhookLogLine(opts: {
+  type?: unknown;
+  room?: unknown;
+  status: number | "timeout" | "error";
+  durationMs: number;
+  ok: boolean;
+}): string {
+  const token = (v: unknown, max: number) => {
+    const first = String(v ?? "").trim().split(/[^A-Za-z0-9_]/)[0] ?? "";
+    if (!first || /^(https?|ftp|javascript)$/i.test(first)) return "unknown";
+    return first.slice(0, max);
+  };
+  const type = token(opts.type, 40);
+  const room = token(opts.room, 8);
+  const ms = Number.isFinite(opts.durationMs) ? Math.max(0, Math.round(opts.durationMs)) : 0;
+  return `nota webhook type=${type} room=${room} status=${opts.status} durationMs=${ms} ok=${opts.ok}`;
+}
+
+/** Wait for `p` to settle, or `waitMs` to elapse — without cancelling `p`. */
+export async function firstSettledOrWait<T>(
+  p: Promise<T>,
+  waitMs: number,
+): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), waitMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}

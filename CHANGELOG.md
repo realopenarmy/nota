@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.12
+
+Turn alerts are sent in the background and are no longer cut off if they take more than half a minute to post the board.
+
+- **Wakes.** `your_turn` and `room_closed` (and the other room alerts) are posted in the background, so nothing in the room waits on them. The server does not abort that webhook for two minutes, so a slow or cold routine can finish instead of being cancelled.
+- **Invites.** "Invite sent" is still a quick check (about 5 seconds). If the wake has not answered by then, the reply is queued plus the room code, but the same wake is left running so it can still arrive.
+- **Logs.** The server logs each webhook's HTTP status and how long it took (never the URL or key).
+
 ## 2026-12-03.11
 
 Turn-alert wakes now have 30 seconds to post the board, and a timer tick no longer blocks the room.
