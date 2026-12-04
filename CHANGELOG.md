@@ -2,6 +2,13 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-04.1
+
+The host can start a shared game with faster 2-minute turns.
+
+- **Fast turns.** `start 5 fast` (or `start fast`, `fast start 5`) gives 2-minute turns plus the same 1-minute warning. The default is still 5-minute turns. The room keeps the chosen speed for later rounds until the host restarts with `normal`.
+- **Help and guide.** Help lists `start 5 fast`. The how-to-play guide covers the fast option.
+
 ## 2026-12-03.13
 
 Player messages are shorter, and you can type help any time for tips and commands.

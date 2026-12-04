@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   CODE_ALPHABET, checkWord, cleanKey, cleanName, clue, isCode, nextSeat, pickSecret, randomCode,
   uniqueName, validWebhookUrl, votesNeeded, winPoints, lengthBounds, lengthError, parseWordLength,
+  applyTurnPace, FAST_TURN_MS, NORMAL_TURN_MS,
   INVITES_PER_ROOM_HOUR, INVITE_WEBHOOK_WAIT_MS, MAX_PENDING_INVITES, WEBHOOK_TIMEOUT_MS,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus,
   nextHandleHook, normalizeHandle, validOwnerKey, webhookLogLine, webhookOk,
@@ -205,3 +206,12 @@ test("firstSettledOrWait does not cancel the slower promise", async () => {
   assert.deepEqual(await fast, { timedOut: false, value: "ok" });
 });
 
+test("applyTurnPace: fast and normal, omit keeps the current (including test timers)", () => {
+  assert.equal(applyTurnPace(NORMAL_TURN_MS, "fast").turnMs, FAST_TURN_MS);
+  assert.equal(applyTurnPace(FAST_TURN_MS, "normal").turnMs, NORMAL_TURN_MS);
+  assert.equal(applyTurnPace(10_000, undefined).turnMs, 10_000);
+  assert.equal(applyTurnPace(10_000, "").turnMs, 10_000);
+  assert.equal(applyTurnPace(FAST_TURN_MS, null).turnMs, FAST_TURN_MS);
+  assert.equal(applyTurnPace(NORMAL_TURN_MS, "FAST").turnMs, FAST_TURN_MS);
+  assert.ok(applyTurnPace(NORMAL_TURN_MS, "blitz").error);
+});

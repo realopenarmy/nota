@@ -66,6 +66,18 @@ def test_parse_shared_commands():
     assert cli.parse("start 5") == ("start", "5")
     assert cli.parse("start game 8") == ("start", "8")
     assert cli.parse("Start 10!") == ("start", "10")
+    assert cli.parse("start fast") == ("start", "fast")
+    assert cli.parse("start 5 fast") == ("start", "5 fast")
+    assert cli.parse("start fast 5") == ("start", "5 fast")
+    assert cli.parse("fast start 5") == ("start", "5 fast")
+    assert cli.parse("fast start") == ("start", "fast")
+    assert cli.parse("start 5 normal") == ("start", "5 normal")
+    assert cli.parse("Start game 5 FAST!") == ("start", "5 fast")
+    assert cli.parse("start 5 6") is None
+    assert shared.parse_start_spec("5 fast") == ("5", "fast")
+    assert shared.parse_start_spec("fast") == (None, "fast")
+    assert shared.parse_start_spec("5") == ("5", None)
+    assert shared.parse_start_spec(None) == (None, None)
     assert cli.parse("leave game") == ("leave", None)
     assert cli.parse("shared")[0] == "bare"  # a lone word stays a word
 
@@ -315,7 +327,20 @@ def test_start_n_is_sent_and_out_of_range_is_rejected(fake):
     r = say("start")
     assert r["status"] == "started"
     path, body = fake.calls[-1]
-    assert path == "/rooms/K7P3/start" and "length" not in body
+    assert path == "/rooms/K7P3/start" and "length" not in body and "pace" not in body
+
+    fake.replies["start"] = (200, {"ok": True, "status": "started",
+                                   "state": state(status="active", length=5, round=2,
+                                                  limits={**state()["limits"], "turn_s": 120})})
+    r = say("start 5 fast")
+    assert r["status"] == "started" and "2 min turns" in r["message"] and "5 letters" in r["message"]
+    path, body = fake.calls[-1]
+    assert path == "/rooms/K7P3/start" and body["length"] == 5 and body["pace"] == "fast"
+    assert "K7P3 · round 2 · 5 letters · 2 min turns." in r["message"]
+
+    r = say("start fast")
+    path, body = fake.calls[-1]
+    assert "length" not in body and body["pace"] == "fast"
 
 
 # ---------- direct invites ----------

@@ -245,7 +245,7 @@ HELP_HINT = "Type help for commands."
 HELP_TEXT = (
     "On your turn, any word up to the board's length is a clue; a full-length word is your call.\n"
     "new game 5 — start a solo game (3–10 letters)\n"
-    "start 5 — host starts a shared round\n"
+    "start 5 — host starts a shared round; start 5 fast for 2-min turns\n"
     "invite @handle · join CODE · invites — invite, join, or list invites\n"
     "board · guide · vote cancel / cancel · report a problem · help\n"
     "Type help, ?, or commands any time — it never uses a turn."

@@ -67,7 +67,7 @@ Nota: Here's the how-to-play guide.
 Quick tips and the command list. Also `?` or `commands`. Works any time, including mid-game; it never uses a turn.
 
 You: `help`  
-Nota: On your turn, any word up to the board's length is a clue; a full-length word is your call. / new game 5 — start a solo game (3–10 letters) / start 5 — host starts a shared round / …
+Nota: On your turn, any word up to the board's length is a clue; a full-length word is your call. / new game 5 — start a solo game (3–10 letters) / start 5 — host starts a shared round; start 5 fast for 2-min turns / …
 
 `report a problem`
 
@@ -170,14 +170,21 @@ Nota: Invites waiting: 1. Ana · room K7P3 · 5 letters · 23h left. Type join t
 The host starts the round when everyone's in. Plain `start` keeps the room's current length (random if none was set).
 
 You: `start`  
-Nota: K7P3 · round 1 · 6 letters. 5 min turns. Your turn, Ana (5:00). Any word ≤6 letters = clue; a 6-letter word = your call.
+Nota: K7P3 · round 1 · 6 letters · 5 min turns. Your turn, Ana (5:00). Any word ≤6 letters = clue; a 6-letter word = your call.
 
 `start 5`
 
 The host starts the round and sets the length to 5 letters for this round and later ones. Any length from 3 to 10 works.
 
 You: `start 5`  
-Nota: K7P3 · round 1 · 5 letters. 5 min turns. Your turn, Ana (5:00). Any word ≤5 letters = clue; a 5-letter word = your call.
+Nota: K7P3 · round 1 · 5 letters · 5 min turns. Your turn, Ana (5:00). Any word ≤5 letters = clue; a 5-letter word = your call.
+
+`start 5 fast`
+
+The host starts the round with 2-minute turns (then the same 1-minute warning). `start fast` keeps the current length. Later rounds keep this speed until the host types `start 5` with `normal`, or `start normal`.
+
+You: `start 5 fast`  
+Nota: K7P3 · round 1 · 5 letters · 2 min turns. Your turn, Ana (2:00). Any word ≤5 letters = clue; a 5-letter word = your call.
 
 `board`
 
@@ -196,7 +203,7 @@ Nota: You left K7P3. Type new game or new shared game.
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
 - **Your turn.** Type words for clues, as many as you like. A word of the full length is your call: right wins, wrong ends your turn.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
-- **Timer.** Each turn is 5 minutes. Then you get a "1 min left" note, and after 6 minutes the turn is skipped and passes to the next player. If nobody plays for two full rounds, the game stops and shows the word.
+- **Timer.** Each turn is 5 minutes by default. Then you get a "1 min left" note, and after 6 minutes the turn is skipped and passes to the next player. The host can type `start 5 fast` (or `start fast`) for 2-minute turns plus the same 1-minute warning; later rounds keep that speed until the host restarts with `normal`. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then.
 - **Ending a round.** First right call wins 3 points per letter + 10. Mid-round, `vote cancel` (or `cancel`) ends the round when more than half of the players vote; with only one player left, it ends at once and closes the room. Nota waits, and the result message ends with an invite, for example: "Ana types start (or start 5) for another round. Friends can join K7P3 or invite @name." The host types `start` or `start 5`; the room keeps its own scores.
 - **Closing a room.** In the lobby or after a round, the host types `vote cancel` (or `cancel`) to close the room for everyone. Anyone else who types it just leaves. Nota says "Room K7P3 is closed. Type new game or new shared game."

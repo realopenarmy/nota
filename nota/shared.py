@@ -689,22 +689,44 @@ def status(chat: str) -> dict:
     return _state_res("board", st, _status_text(st))
 
 
-def start(chat: str, length: int | str | None = None) -> dict:
+def parse_start_spec(raw: int | str | None) -> tuple[int | str | None, str | None]:
+    """Split a start extra into (length, pace). pace is 'fast', 'normal', or None (keep the room's speed)."""
+    if raw is None or raw == "":
+        return None, None
+    if isinstance(raw, int):
+        return raw, None
+    length = pace = None
+    for tok in str(raw).strip().split():
+        low = tok.lower()
+        if low in ("fast", "normal"):
+            pace = low
+        else:
+            length = tok
+    return length, pace
+
+
+def start(chat: str, spec: int | str | None = None) -> dict:
     from . import rules
+    length, pace = parse_start_spec(spec)
     n, err = rules.requested_length(length)
     if err:
         return _res("rejected", err)
-    rec, body, alt = _act(chat, "start", {"length": n} if n is not None else None)
+    extra: dict = {}
+    if n is not None:
+        extra["length"] = n
+    if pace:
+        extra["pace"] = pace
+    rec, body, alt = _act(chat, "start", extra or None)
     if body is None:
         return alt
     st = body["state"]
     s = body["status"]
-    if s in ("not_host", "need_players", "bad_length"):
+    if s in ("not_host", "need_players", "bad_length", "bad_pace"):
         return _res("rejected", body["message"])
     if s == "game_active":
         return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
     mins = int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']
-    msg = (f"{st['code']} · round {st['round']} · {st['length']} letters. {mins} min turns. {_turn_line(st)}")
+    msg = (f"{st['code']} · round {st['round']} · {st['length']} letters · {mins} min turns. {_turn_line(st)}")
     return _state_res("started", st, msg)
 
 
@@ -1013,7 +1035,7 @@ def event(chat: str, raw: str) -> dict:
     if t == "game_started":
         if not active:
             return _res("ignored", "", stale=True)
-        return _state_res("game_started", st, f"{st['code']} is on · {st['length']} letters. {_turn_line(st)}")
+        return _state_res("game_started", st, f"{st['code']} is on · {st['length']} letters · {int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']} min turns. {_turn_line(st)}")
     if t == "player_joined":
         host = " Type start when everyone's in." if st["status"] != "active" and st["host"] == st["you"] else ""
         return _res("player_joined", f"{ev.get('joined', 'A player')} joined {st['code']}. {_lobby_text(st)}{host}")
@@ -1025,6 +1047,6 @@ def event(chat: str, raw: str) -> dict:
 
 SHARED_RULES = """Shared games
 new shared game (or new shared game 5, 3–10 letters) opens a room. Invite with invite @handle, or they type join CODE (2–8 players). Invited? Type join (or invites).
-The host types start (or start 5). Turns go in join order, 5 minutes each, then a 1-min warning, then the turn passes. On your turn, any word up to the board's length is a clue A–B; a full-length word is your call. First right call wins (3 per letter + 10).
+The host types start (or start 5). Turns are 5 minutes each, or start 5 fast for 2-minute turns; then a 1-min warning, then the turn passes. On your turn, any word up to the board's length is a clue A–B; a full-length word is your call. First right call wins (3 per letter + 10).
 vote cancel (or cancel): in the lobby the host closes the room; anyone else leaves. Mid-round, more than half of the players ends the round (one player closes the room). Then the host types start again.
 Also: board, scores, leave, guide, help."""

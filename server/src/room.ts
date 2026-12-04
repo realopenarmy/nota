@@ -5,8 +5,9 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
-  parseWordLength, uniqueName, validWebhookUrl, votesNeeded, winPoints,
+  parseWordLength, applyTurnPace, uniqueName, validWebhookUrl, votesNeeded, winPoints,
   INVITE_TTL_MS, INVITE_WEBHOOK_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
+  NORMAL_TURN_MS, GRACE_MS,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
   normalizeHandle, validOwnerKey, webhookLogLine, webhookOk, type Invite,
 } from "./logic";
@@ -19,7 +20,7 @@ export interface Env {
   IP_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
 }
 
-export const DEFAULTS = { turnMs: 5 * 60_000, graceMs: 60_000, idleMs: 24 * 3600_000 };
+export const DEFAULTS = { turnMs: NORMAL_TURN_MS, graceMs: GRACE_MS, idleMs: 24 * 3600_000 };
 const RATE_PER_MIN = 30;
 const RECENT_SECRETS = 200;
 // Turn-alert and invite fetches use WEBHOOK_TIMEOUT_MS from logic.ts (~120s).
@@ -361,7 +362,7 @@ export class Room extends DurableObject<Env> {
     return this.ok(me, "webhook_saved");
   }
 
-  async start(token: unknown, length?: unknown): Promise<Reply> {
+  async start(token: unknown, length?: unknown, pace?: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
     const r = this.room!;
@@ -371,6 +372,9 @@ export class Room extends DurableObject<Env> {
     const parsed = parseWordLength(length, secretWords());
     if (parsed.error) return err(400, "bad_length", parsed.error);
     if (parsed.length != null) r.wordLength = parsed.length;
+    const paced = applyTurnPace(r.cfg.turnMs, pace);
+    if (paced.error) return err(400, "bad_pace", paced.error);
+    r.cfg.turnMs = paced.turnMs;
     const now = Date.now();
     const secret = r.forced.length
       ? r.forced.shift()!

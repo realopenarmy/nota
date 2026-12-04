@@ -117,6 +117,22 @@ export function parseWordLength(raw: unknown, words: string[]): { length: number
   return { length: n };
 }
 
+/** Default (normal) turn length, and the host's optional fast pace. Grace (the 1-minute warning) is unchanged. */
+export const NORMAL_TURN_MS = 5 * 60_000;
+export const FAST_TURN_MS = 2 * 60_000;
+export const GRACE_MS = 60_000;
+
+export type TurnPace = "fast" | "normal";
+
+/** Apply a host-chosen pace to the room's current turn length. Omit pace to keep the current value (including test timers). */
+export function applyTurnPace(turnMs: number, pace: unknown): { turnMs: number; error?: string } {
+  if (pace == null || pace === "") return { turnMs };
+  const p = String(pace).trim().toLowerCase();
+  if (p === "fast") return { turnMs: FAST_TURN_MS };
+  if (p === "normal") return { turnMs: NORMAL_TURN_MS };
+  return { turnMs, error: "Turn speed is fast or normal." };
+}
+
 export function pickSecret(words: string[], rand: () => number, avoid: Set<string> = new Set(), length?: number): string {
   const matches = (w: string, skip: Set<string>) => !skip.has(w) && (length == null || w.length === length);
   let pool = words.filter((w) => matches(w, avoid));

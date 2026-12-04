@@ -23,7 +23,6 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
     (re.compile(r"^\s*invite\s+(@\w{1,15}(?:(?:\s*,\s*|\s+and\s+|\s+)@\w{1,15}){0,4})\s*[.!]*\s*$", re.I), "invite"),
     (re.compile(r"^\s*(?:invites|my\s+invites)\s*[?.!]*\s*$", re.I), "invites"),
-    (re.compile(r"^\s*start(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "start"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
@@ -43,14 +42,46 @@ CHATTER = frozenset("lol lmao lmfao rofl ok okk haha hahaha hehe hmm hm hmmm yay
                     "yep yea nah brb idk xd ikr smh bruh ugh aw aww yeet ez gl hf".split())
 
 
+# start, with optional length and/or fast|normal, in either order: start 5 fast, fast start 5, start fast
+START_RE = re.compile(
+    r"^\s*(?:(?P<pre>fast|normal)\s+)?start(?:\s+game)?"
+    r"(?:\s+(?P<a>\d+|fast|normal))?(?:\s+(?P<b>\d+|fast|normal))?\s*[.!]*\s*$",
+    re.I,
+)
+
+
+def _start_spec(m: re.Match) -> str | None | bool:
+    """Parsed start extra ('5', 'fast', '5 fast', …), None if bare start, False if conflicting tokens."""
+    pace = (m.group("pre") or "").lower() or None
+    length = None
+    for tok in (m.group("a"), m.group("b")):
+        if not tok:
+            continue
+        if tok.isdigit():
+            if length is not None:
+                return False
+            length = tok
+        else:
+            if pace is not None:
+                return False
+            pace = tok.lower()
+    parts = [p for p in (length, pace) if p]
+    return " ".join(parts) or None
+
+
 def parse(text: str) -> tuple[str, str | None] | None:
     """Route chat text. Returns (command, word) or None when it is not for Nota.
     command "guess" is an explicit `probe`/`call` prefix; "bare" is a lone word that
     only counts when a game is running (see run)."""
+    m = START_RE.match(text)
+    if m:
+        extra = _start_spec(m)
+        if extra is not False:
+            return "start", extra
     for rx, cmd in SAY_PATTERNS:
         m = rx.match(text)
         if m:
-            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new", "start", "invite") else None
+            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new", "invite") else None
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
@@ -82,7 +113,7 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
     if cmd == "shared_join":
         return shared.join(chat, player, word or "")
     if cmd == "start":
-        return shared.start(chat, length=word)
+        return shared.start(chat, word)
     if cmd == "invite":
         return shared.invite(chat, invite_handles(word))
     if cmd == "invites":
