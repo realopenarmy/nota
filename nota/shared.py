@@ -110,7 +110,7 @@ def clean_handle(raw: str | None) -> str | None:
 def set_handle(raw: str) -> dict:
     h = clean_handle(raw)
     if not h:
-        return {"status": "rejected", "message": "That isn't an X handle (1 to 15 letters, digits or _)."}
+        return {"status": "rejected", "message": "That isn't an X handle (1–15 letters, digits, or _)."}
     old = load_handle()
     key = old["owner_key"] if old else secrets.token_urlsafe(32)
     if old and old["handle"] != h:
@@ -126,9 +126,9 @@ def set_handle(raw: str) -> dict:
         return {"status": "rejected", "message": body.get("message", "The server said no.")}
     _save_handle({"handle": h, "owner_key": key, "server": srv, "seen": (old or {}).get("seen", [])})
     _mark_handle_offer("set")
-    alerts = "" if load_webhook() else " Turn alerts are off, so invites show up when you type invites."
+    alerts = "" if load_webhook() else " Turn alerts are off — type invites to check."
     return {"status": "ok", "handle": f"@{h}", "webhook": bool(load_webhook()),
-            "message": f"Invites are on for @{h}. Friends can type invite @{h} in their shared room.{alerts}"}
+            "message": f"Invites are on for @{h}. Friends type invite @{h}.{alerts}"}
 
 
 def clear_handle() -> dict:
@@ -138,9 +138,9 @@ def clear_handle() -> dict:
     try:
         call(f"/handles/{d['handle']}/release", {"owner_key": d["owner_key"]}, server=d.get("server"))
     except ServerError:
-        return {"status": "error", "message": "Couldn't reach the server; the handle is still set. Try again."}
+        return {"status": "error", "message": "Couldn't reach the server. The handle is still set. Try again."}
     handle_file().unlink(missing_ok=True)
-    return {"status": "ok", "handle": None, "message": f"Invites are off; @{d['handle']} is released."}
+    return {"status": "ok", "handle": None, "message": f"Invites are off. @{d['handle']} is released."}
 
 
 def show_handle() -> dict:
@@ -150,7 +150,7 @@ def show_handle() -> dict:
 
 # ---------- setup status (first conversation + after an update) ----------
 
-HANDLE_PROMPT = "New: friends can invite you by X handle. Tell me your handle to turn it on (or say skip)."
+HANDLE_PROMPT = "Want friends to invite you by your X handle? Tell me yours, or say skip."
 OFFER_STATES = ("pending", "asked", "skipped", "set")
 
 # Canonical prompt for the "Nota turn alerts" webhook routine. SETUP.md and after-update copy this as is.
@@ -372,11 +372,9 @@ def _left(st: dict) -> str:
     t = st.get("turn") or {}
     if not t:
         return ""
-    if t.get("nudged"):
-        s = max(0, (t["skip_at"] - st["now"]) / 1000)
-        return "under a minute left" if s < 60 else f"{int(s // 60)}:{int(s % 60):02d} left"
-    s = max(0, (t["deadline"] - st["now"]) / 1000)
-    return f"{int(s // 60)}:{int(s % 60):02d} left, until {_clock(t['deadline'])}"
+    end = t["skip_at"] if t.get("nudged") else t["deadline"]
+    s = max(0, (end - st["now"]) / 1000)
+    return "<1 min" if s < 60 else f"{int(s // 60)}:{int(s % 60):02d}"
 
 
 def _turn_line(st: dict) -> str:
@@ -385,8 +383,9 @@ def _turn_line(st: dict) -> str:
         return ""
     if t.get("you"):
         n = st["length"]
-        return (f"Your turn, {st['you']} ({_left(st)}). Type any word up to {n} letters for a clue; "
-                f"{'an' if n in (8, 11, 18) else 'a'} {n}-letter word is your call and ends your turn.")
+        art = "an" if n in (8, 11, 18) else "a"
+        return (f"Your turn, {st['you']} ({_left(st)}). "
+                f"Any word ≤{n} letters = clue; {art} {n}-letter word = your call.")
     return f"{t['player']}'s turn ({_left(st)})."
 
 
@@ -414,8 +413,7 @@ def _catch_up_message(st: dict) -> str:
     if st.get("status") == "active":
         if move:
             return f"{move}{_turn_line(st)}"
-        return (f"Shared game {st['code']} is on! {st.get('length')} letters. "
-                f"Order: {_order(st)}. {_turn_line(st)}")
+        return f"{st['code']} is on · {st.get('length')} letters. {_turn_line(st)}"
     if st.get("status") == "over":
         return _over_text(st)
     return _status_text(st)
@@ -462,9 +460,9 @@ def _next_round_line(st: dict) -> str:
     host, code = st.get("host"), st.get("code")
     parts = []
     if host:
-        parts.append(f"{host} types start for another round (or start 5 for a 5-letter word).")
+        parts.append(f"{host} types start (or start 5) for another round.")
     if code:
-        parts.append(f"Friends can join with join {code}, or invite them with invite @name.")
+        parts.append(f"Friends can join {code} or invite @name.")
     return (" " + " ".join(parts)) if parts else ""
 
 
@@ -473,32 +471,30 @@ def _over_text(st: dict) -> str:
     w, nxt = last.get("word"), _next_round_line(st)
     if last.get("status") == "won":
         n = len(w)
-        return (f"{last['winner']} called it: {w}! +{last['points']} points ({n}\u00d73 + {WIN_BONUS}). "
-                f"Found after {_plural(last['guesses'], 'guess', 'guesses')}.{nxt}")
+        return (f"{last['winner']} called it: {w}! +{last['points']} pts ({n}\u00d73 + {WIN_BONUS}). "
+                f"{_plural(last['guesses'], 'guess', 'guesses')}.{nxt}")
     if last.get("status") == "cancelled":
         return f"Vote passed ({last['votes']} of {last['players']}). The word was {w}.{nxt}"
     if last.get("status") == "timeout":
-        return f"Nobody played for two full rounds, so the game stopped. The word was {w}.{nxt}"
+        return f"Nobody played for two full rounds. The word was {w}.{nxt}"
     if last.get("status") == "abandoned":
-        return f"Everyone else left, so the game ended. The word was {w}.{nxt}"
+        return f"Everyone else left. The word was {w}.{nxt}"
     return f"Round over.{nxt}"
 
 
 def _lobby_text(st: dict) -> str:
     n = len(st["players"])
     who = ", ".join(p["name"] for p in st["players"])
-    return f"Room {st['code']}: {_plural(n, 'player')} ({who})."
+    return f"{st['code']} · {_plural(n, 'player')} ({who})."
 
 
 def _status_text(st: dict) -> str:
     if st["status"] == "active":
         n = len(st["rows"])
-        return (f"Shared game {st['code']}, round {st['round']}: {st['length']} letters, "
-                f"{_plural(n, 'guess', 'guesses')} so far. Order: {_order(st)}. {_turn_line(st)}")
+        return f"{st['code']} · round {st['round']} · {st['length']} letters. {_turn_line(st)}"
     if st["status"] == "lobby":
         host_hint = "Type start when everyone's in." if st["players"] and st["host"] == st["you"] else f"Waiting for {st['host']} to type start."
-        return (f"{_lobby_text(st)} Invite friends with invite @name, or they type join {st['code']} "
-                f"to their own Nota. {host_hint}")
+        return (f"{_lobby_text(st)} Invite with invite @name, or they type join {st['code']}. {host_hint}")
     return _over_text(st)
 
 
@@ -541,7 +537,7 @@ def with_catch_up(chat: str, res: dict) -> dict:
         return res
     _backfill_chat(chat)
     status = res.get("status")
-    if status in ("error", "rate_limited", "left", "room_closed"):
+    if status in ("error", "rate_limited", "left", "room_closed", "help", "rules", "guide", "scores"):
         return res
     fp = res.get("fingerprint")
     if fp and _shown(chat) == fp:
@@ -581,7 +577,7 @@ def with_catch_up(chat: str, res: dict) -> dict:
 
 GONE = ("no_room", "bad_token")
 
-CLOSED_HINT = "Type new game to play solo, or new shared game."
+CLOSED_HINT = "Type new game or new shared game."
 
 
 def _closed_text(code: str | None, word: str | None = None) -> str:
@@ -601,8 +597,7 @@ def _clear_room(chat: str) -> str | None:
 def _gone(rec: dict, payload: dict) -> dict:
     code = rec.get("room")
     rec.clear()
-    return _res("room_closed", f"Shared game {code} is closed (rooms close after 24 hours with no moves, "
-                               "or you were removed). Type new game to play solo, or new shared game.")
+    return _res("room_closed", f"Room {code} is closed (idle 24h, or you were removed). {CLOSED_HINT}")
 
 
 def create(chat: str, player: str, length: int | str | None = None) -> dict:
@@ -612,7 +607,7 @@ def create(chat: str, player: str, length: int | str | None = None) -> dict:
         return _res("rejected", err)
     with membership(chat) as rec:
         if rec.get("room"):
-            return _res("in_room", f"You're already in shared game {rec['room']}. Type leave first to start another.")
+            return _res("in_room", f"You're already in {rec['room']}. Type leave first to start another.")
         th, tb = _test_fields()
         payload = {"name": player, **_hook_fields(), **tb}
         if n is not None:
@@ -623,11 +618,11 @@ def create(chat: str, player: str, length: int | str | None = None) -> dict:
         st = body["state"]
         rec.update(room=body["code"], token=body["token"], name=st["you"], server=server_url(), seen=[],
                    joined_at=time.time(), chat=chat, shown=_fingerprint(st))
-    alert = "" if load_webhook() else " (Turn alerts are off on this Nota, so type board to check on the game.)"
-    length_note = f" Words will be {n} letters." if n else ""
-    msg = (f"Shared game {body['code']} is open.{length_note} Invite friends with invite @name, or send them "
-           f"the code: they type join {body['code']} to their own Nota. "
-           f"Type start when everyone's in (2 to {st['limits']['max_players']} players). You go first.{alert}")
+    from .game import HELP_HINT
+    alert = "" if load_webhook() else " Turn alerts are off — type board to check."
+    length_note = f" {n} letters." if n else ""
+    msg = (f"{body['code']} is open.{length_note} Invite with invite @name, or they type join {body['code']}. "
+           f"Type start when ready (2–{st['limits']['max_players']} players). You go first.{alert} {HELP_HINT}")
     return _res("shared_created", msg, room=body["code"], fingerprint=_fingerprint(st))
 
 
@@ -637,12 +632,12 @@ def join(chat: str, player: str, code_raw: str) -> dict:
         return status(chat)
     with membership(chat) as rec:
         if rec.get("room"):
-            return _res("in_room", f"You're already in shared game {rec['room']}. Type leave first.")
+            return _res("in_room", f"You're already in {rec['room']}. Type leave first.")
         code, body = call(f"/rooms/{code_raw}/join", {"name": player, **_hook_fields()}, retry=False,
                           extra_headers=_test_fields()[0])
         if code >= 400:
             if body.get("status") in ("no_room", "bad_code"):
-                return _res("rejected", f"I can't find room {code_raw}. Check the code with whoever sent it.",
+                return _res("rejected", f"Can't find room {code_raw}. Check the code.",
                             reason="no_room")
             return _res("rejected", body.get("message", "The server said no."))
         st = body["state"]
@@ -650,9 +645,9 @@ def join(chat: str, player: str, code_raw: str) -> dict:
                    joined_at=time.time(), chat=chat, shown=_fingerprint(st))
     renamed = f" You're {st['you']} in this room." if st["you"] != player else ""
     if st["status"] == "active":
-        msg = f"You joined shared game {st['code']}.{renamed} The game is on. Order: {_order(st)}. {_turn_line(st)}"
+        msg = f"Joined {st['code']}.{renamed} {_turn_line(st)}"
         return _state_res("shared_joined", st, msg)
-    msg = (f"You joined shared game {st['code']}.{renamed} Players: {', '.join(p['name'] for p in st['players'])}. "
+    msg = (f"Joined {st['code']}.{renamed} Players: {', '.join(p['name'] for p in st['players'])}. "
            f"Waiting for {st['host']} to type start.")
     return _res("shared_joined", msg, room=st["code"], fingerprint=_fingerprint(st))
 
@@ -708,8 +703,8 @@ def start(chat: str, length: int | str | None = None) -> dict:
         return _res("rejected", body["message"])
     if s == "game_active":
         return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
-    msg = (f"Shared game {st['code']}, round {st['round']}: {st['length']} letters. Order: {_order(st)}. "
-           f"Each turn is {int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']} min. {_turn_line(st)}")
+    mins = int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']
+    msg = (f"{st['code']} · round {st['round']} · {st['length']} letters. {mins} min turns. {_turn_line(st)}")
     return _state_res("started", st, msg)
 
 
@@ -721,7 +716,7 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
     s = body["status"]
     me = st["you"]
     if s == "not_your_turn":
-        return _res("not_your_turn", f"Not your turn yet, {me}. It's {body['turn']}'s ({_left(st)}).")
+        return _res("not_your_turn", f"Not your turn, {me}. {body['turn']}'s ({_left(st)}).")
     if s == "no_game":
         if bare and st.get("status") != "over":
             return _res("ignored", "", fingerprint=_fingerprint(st))
@@ -753,7 +748,7 @@ def vote(chat: str) -> dict:
         return _res("room_closed", _closed_text(st["code"], word), renders, room=st["code"])
     if s == "left":
         code = _clear_room(chat) or rec.get("room")
-        return _res("left", f"You left shared game {code}. {CLOSED_HINT}")
+        return _res("left", f"You left {code}. {CLOSED_HINT}")
     st = body["state"]
     if s == "vote_recorded":
         lead = f"{st['you']} already voted" if body.get("already") else f"{st['you']} votes to cancel"
@@ -773,9 +768,9 @@ def leave(chat: str) -> dict:
         try:
             call(f"/rooms/{room}/leave", {"token": rec["token"]}, retry=True, server=rec.get("server"))
         except ServerError:
-            return _res("error", "Nota hit a snag reaching the server, try leave again in a moment.")
+            return _res("error", "Couldn't reach the Nota server. Try again in a moment.")
         rec.clear()
-    return _res("left", f"You left shared game {room}. Type new game to play solo, or new shared game.")
+    return _res("left", f"You left {room}. {CLOSED_HINT}")
 
 
 def scores(chat: str) -> dict:
@@ -784,7 +779,7 @@ def scores(chat: str) -> dict:
         return alt
     rows = body["state"]["scores"]
     if not rows:
-        return _res("scores", f"No scores in room {body['state']['code']} yet. Win a round to get on the board.")
+        return _res("scores", f"No scores in {body['state']['code']} yet.")
     lines = [f"{i}. {r['player']}  {r['points']} pts \u00b7 {_plural(r['wins'], 'win')}" for i, r in enumerate(rows, 1)]
     return _res("scores", f"Scores, room {body['state']['code']}\n" + "\n".join(lines))
 
@@ -837,8 +832,7 @@ def invite(chat: str, raw: list[str]) -> dict:
     code = rec.get("room")
     s = body.get("status")
     if s == "game_active":
-        return _res("rejected", f"A round is on. Invite friends when it ends, or send them the code {code} "
-                                f"(they can join any time with join {code}).")
+        return _res("rejected", f"A round is on. Invite when it ends, or send the code {code}.")
     if s in ("bad_handle", "full", "invite_limit"):
         return _res("rejected", body.get("message", "The server said no."))
     if s != "invited":
@@ -859,7 +853,7 @@ def invite(chat: str, raw: list[str]) -> dict:
         parts.append(f"Couldn't reach {_join_names(busy)}'s Nota just now. Send them the code {code}.")
     if unset:
         verb = "hasn't" if len(unset) == 1 else "haven't"
-        parts.append(f"{_join_names(unset)} {verb} set up Nota invites yet. Send them the code {code} instead.")
+        parts.append(f"{_join_names(unset)} {verb} set up invites yet. Send them the code {code}.")
     if bad:
         parts.append(f"{_join_names(bad)} {'isn' if len(bad) == 1 else 'aren'}'t X handles.")
     fp = _fingerprint(body["state"]) if isinstance(body.get("state"), dict) else None
@@ -870,9 +864,9 @@ def invite(chat: str, raw: list[str]) -> dict:
 def invites(chat: str) -> dict:
     d, inv = _my_invites()
     if not d:
-        return _res("invites", "Invites aren't turned on for this Nota yet. To join a friend's room, type join CODE.")
+        return _res("invites", "Invites aren't on yet. To join a room, type join CODE.")
     if not inv:
-        return _res("invites", "No invites waiting. To join a friend's room, type join CODE.")
+        return _res("invites", "No invites waiting. Type join CODE to join a room.")
     now = time.time() * 1000
     lines = [f"{i}. {x['from']} · room {x['room']} · {_len_text(x.get('length'))} · "
              f"{max(1, int((x['exp'] - now) // 3600_000))}h left" for i, x in enumerate(inv, 1)]
@@ -892,8 +886,8 @@ def join_invite(chat: str, player: str) -> dict:
             _dismiss(d, x["room"])
         return res
     if d and inv:
-        return _res("no_invites", "Those invites have expired (the rooms closed). Ask for a new one, or type join CODE.")
-    return _res("no_invites", "No invites waiting. To join a friend's room, type join CODE.")
+        return _res("no_invites", "Those invites expired. Ask for a new one, or type join CODE.")
+    return _res("no_invites", "No invites waiting. Type join CODE to join a room.")
 
 
 def _invite_event(chat: str, ev: dict) -> dict:
@@ -1008,10 +1002,10 @@ def event(chat: str, raw: str) -> dict:
     if t == "one_minute_left":
         if not (active and turn.get("you") and turn.get("nudged")):
             return _res("ignored", "", stale=True)
-        return _res("one_minute_left", f"1 minute left on your turn, {st['you']}! Make your call or the turn passes.")
+        return _res("one_minute_left", f"1 min left, {st['you']}. Call now or the turn passes.")
     if t == "turn_skipped":
         nxt = f" {turn['player']}'s turn now." if active and turn else ""
-        return _res("turn_skipped", f"Time's up, your turn was skipped.{nxt}")
+        return _res("turn_skipped", f"Time's up — your turn was skipped.{nxt}")
     if t == "game_over":
         if st["status"] != "over":
             return _res("ignored", "", stale=True)
@@ -1019,21 +1013,18 @@ def event(chat: str, raw: str) -> dict:
     if t == "game_started":
         if not active:
             return _res("ignored", "", stale=True)
-        return _state_res("game_started", st, f"Shared game {st['code']} is on! {st['length']} letters. "
-                                              f"Order: {_order(st)}. {_turn_line(st)}")
+        return _state_res("game_started", st, f"{st['code']} is on · {st['length']} letters. {_turn_line(st)}")
     if t == "player_joined":
         host = " Type start when everyone's in." if st["status"] != "active" and st["host"] == st["you"] else ""
-        return _res("player_joined", f"{ev.get('joined', 'A player')} joined room {st['code']}. {_lobby_text(st)}{host}")
+        return _res("player_joined", f"{ev.get('joined', 'A player')} joined {st['code']}. {_lobby_text(st)}{host}")
     if t == "player_left":
         extra = f" {_turn_line(st)}" if active else ""
-        return _res("player_left", f"{ev.get('left', 'A player')} left room {st['code']}. {_lobby_text(st)}{extra}")
+        return _res("player_left", f"{ev.get('left', 'A player')} left {st['code']}. {_lobby_text(st)}{extra}")
     return _res("ignored", "")
 
 
 SHARED_RULES = """Shared games
-1. new shared game: you get a room code. new shared game 5 (or any length from 3 to 10) sets the room's length; plain new shared game is random. Invite friends with invite @handle (anyone in the room, before a round or between rounds), or send them the code: they type join CODE to their own Nota (2 to 8 players). Invited? Type join (or invites to see them all).
-2. The host types start (or start 5, any length from 3 to 10, for that length this round and later). Turns go in join order, host first. After a round ends, the host types start again.
-3. On your turn, type any real word up to the board's length for a clue A\u2013B (A = letters in common, B = of those, in the same slot). A word of the full length is your call and ends your turn. First right call wins (3 per letter + 10).
-4. Each turn is 5 minutes. Then a 1-minute warning, then the turn passes.
-5. vote cancel (or cancel): in the lobby or after a round, the host closes the room for everyone; anyone else just leaves. Mid-round with one player, the word is shown and the room closes. Mid-round with two or more, more than half of the players ends the round and shows the word. The host types start for another round (or start 5 for a 5-letter word). Friends can still join with join CODE until the room is closed.
-Also: board, scores, leave, guide."""
+new shared game (or new shared game 5, 3–10 letters) opens a room. Invite with invite @handle, or they type join CODE (2–8 players). Invited? Type join (or invites).
+The host types start (or start 5). Turns go in join order, 5 minutes each, then a 1-min warning, then the turn passes. On your turn, any word up to the board's length is a clue A–B; a full-length word is your call. First right call wins (3 per letter + 10).
+vote cancel (or cancel): in the lobby the host closes the room; anyone else leaves. Mid-round, more than half of the players ends the round (one player closes the room). Then the host types start again.
+Also: board, scores, leave, guide, help."""

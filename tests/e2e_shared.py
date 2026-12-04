@@ -146,7 +146,7 @@ def invite_checks(server: str, key: str, hooks: "Hooks", ana: "Player", ben: "Pl
     r = ana.say(f"invite @{bh} @{nobody}")
     check("invite reply: sent + not set up with the code",
           r["status"] == "invited" and f"Invite sent to @{bh}." in r["message"]
-          and f"@{nobody} hasn't set up Nota invites yet. Send them the code {code} instead." in r["message"], str(r))
+          and f"@{nobody} hasn't set up invites yet. Send them the code {code}." in r["message"], str(r))
     got = hooks.wait("Ben", "invited")
     check("Ben's webhook gets the invite event", len(got) == 1 and got[0]["room"] == code, str(got))
     if got:
@@ -181,7 +181,7 @@ def invite_checks(server: str, key: str, hooks: "Hooks", ana: "Player", ben: "Pl
     replies = [ana.say(f"invite @{nobody}") for _ in range(8)]
     statuses = [x["status"] for x in replies]
     check("10 invites per room per hour, then a limit message",
-          statuses[:7] == ["invited"] * 7 and statuses[7] == "rate_limited" and "a lot of invites" in replies[7]["message"]
+          statuses[:7] == ["invited"] * 7 and statuses[7] == "rate_limited" and "Too many invites" in replies[7]["message"]
           and code in replies[7]["message"], str(replies[7]))
     r = ben.nota("handle", "clear")
     check("Ben releases his handle", r["status"] == "ok" and r["handle"] is None, str(r))

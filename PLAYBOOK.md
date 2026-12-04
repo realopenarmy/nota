@@ -46,7 +46,7 @@ Played with friends who each have their own Nota; a server holds the word. Every
 
 ## What the engine does (for my reference)
 
-`new game` or `new game 5` (3 to 10 letters; plain `new game` is a random length), `vote cancel`, `board`, `scores`, `rules`/`help`, `guide` (or `how to play`; the PDF is in `files`), or a single word. After a win or a cancel the engine returns the result card and tells them to type `new game`; post that as is, and do not expect a new board until they start one. A word up to the board length gets a clue A–B; a word of the full length is a call and wins if right. Rejections (not a word, too long) come back as a short `message` with no image: post it as is. A repeated message id comes back `duplicate`: don't post it twice.
+`new game` or `new game 5` (3 to 10 letters; plain `new game` is a random length), `vote cancel`, `board`, `scores`, `rules`, `help` (or `?` or `commands`), `guide` (or `how to play`; the PDF is in `files`), or a single word. After a win or a cancel the engine returns the result card and tells them to type `new game`; post that as is, and do not expect a new board until they start one. A word up to the board length gets a clue A–B; a word of the full length is a call and wins if right. Rejections (not a word, too long) come back as a short `message` with no image: post it as is. A repeated message id comes back `duplicate`: don't post it twice.
 
 ## Rules
 

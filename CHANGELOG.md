@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.13
+
+Player messages are shorter, and you can type help any time for tips and commands.
+
+- **Shorter copy.** Turn prompts, turn alerts, lobby, start, join, invite, guess, end-of-round, cancel, and error messages are one or two short lines. They keep what you need to act and drop details the board already shows.
+- **Help.** Type `help`, `?`, or `commands` any time, including mid-game — it never uses a turn or changes the room. You get quick tips and a compact command list. New games mention `help` once so it's easy to find.
+- **Setup.** The invite handle prompt and the first-conversation hello in SETUP.md are shorter too.
+
 ## 2026-12-03.12
 
 Turn alerts are sent in the background and are no longer cut off if they take more than half a minute to post the board.

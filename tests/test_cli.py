@@ -22,7 +22,9 @@ def test_parse():
     assert parse("new shared 4") == ("shared_new", "4")
     assert parse("vote cancel") == ("vote", None)
     assert parse("scores") == ("scores", None)
-    assert parse("rules") == ("rules", None) and parse("help") == ("rules", None)
+    assert parse("rules") == ("rules", None)
+    assert parse("help") == ("help", None) and parse("?") == ("help", None) and parse("commands") == ("help", None)
+    assert parse("Help!") == ("help", None) and parse("commands?") == ("help", None)
     assert parse("guide") == ("guide", None)
     assert parse("Guide!") == ("guide", None)
     assert parse("how to play") == ("guide", None)
@@ -92,7 +94,7 @@ def test_commands_beat_guesses():
     cli.run("new", "c", "@a", now=1, secret="PLANET")
     assert say("c", "@a", "board", 2)["status"] == "board"
     assert say("c", "@a", "scores", 3)["status"] == "scores"
-    assert say("c", "@a", "help", 4)["status"] == "rules"
+    assert say("c", "@a", "help", 4)["status"] == "help"
     assert say("c", "@a", "new", 5)["status"] == "game_active"
 
 
@@ -161,7 +163,7 @@ def test_idle_word_after_a_game_hints_to_start_one():
     assert say("idle", "@a", "lol", 2)["status"] == "ignored"  # no game has ended yet; chatter
     cli.run("guess", "idle", "@a", "cat", now=3)
     r = say("idle", "@a", "dog", 4)
-    assert r["status"] == "no_game" and "Type `new game` to start one." in r["message"]
+    assert r["status"] == "no_game" and "Type new game to start one." in r["message"]
     assert say("idle", "@a", "lol", 5)["status"] == "ignored"
     r = say("idle", "@a", "new game 5", 6)
     assert r["status"] == "started" and r["length"] == 5
@@ -195,10 +197,33 @@ def test_guide_is_a_command_during_a_game():
     assert r["status"] == "won"
 
 
+def test_help_is_a_command_anytime_and_does_not_use_a_turn():
+    cli.run("new", "h1", "@a", secret="PLANT")
+    before = cli.run("board", "h1", None)
+    r = say("h1", "@a", "help", 1)
+    assert r["status"] == "help"
+    assert r["message"] == __import__("nota.game", fromlist=["HELP_TEXT"]).HELP_TEXT
+    assert "new game 5" in r["message"] and "invite @handle" in r["message"]
+    assert "report a problem" in r["message"] and "never uses a turn" in r["message"]
+    assert not r.get("images")
+    after = cli.run("board", "h1", None)
+    assert after["message"] == before["message"]
+    assert say("h1", "@a", "?", 2)["status"] == "help"
+    assert say("h1", "@a", "commands", 3)["status"] == "help"
+    won = say("h1", "@a", "plant", 4)
+    assert won["status"] == "won"
+
+
+def test_help_cli_subcommand(capsys):
+    assert cli.main(["help"]) == 0
+    out = __import__("json").loads(capsys.readouterr().out)
+    assert out["status"] == "help" and "Type help, ?, or commands any time" in out["message"]
+
+
 def test_rules_mentions_guide():
     r = say("r", "@a", "rules", 1)
     assert r["status"] == "rules" and "guide" in r["message"]
-    assert "Also: board, scores, rules, guide." in r["message"]
+    assert "help" in r["message"] and "guide" in r["message"]
 
 
 def test_guide_cli_subcommand(capsys):

@@ -516,7 +516,7 @@ export class Room extends DurableObject<Env> {
     if (!list.length) return { http: 400, body: { ok: false, status: "bad_handle", message: "Invite friends by their X handle, like invite @ben.", bad } };
     const now = Date.now();
     const budget = inviteBudget(r.invitesSent ?? [], now, list.length);
-    if (!budget.ok) return { http: 429, body: { ok: false, status: "invite_limit", message: `That's a lot of invites for one room. Send the code ${r.code} instead, or try again in an hour.`, state: this.view(me) } };
+    if (!budget.ok) return { http: 429, body: { ok: false, status: "invite_limit", message: `Too many invites. Send the code ${r.code}, or try again in an hour.`, state: this.view(me) } };
     r.invitesSent = [...budget.recent, ...list.map(() => now)];
     await this.save();
     const results: { handle: string; status: string }[] = [];

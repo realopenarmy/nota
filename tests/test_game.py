@@ -68,7 +68,7 @@ def test_no_prompt_mentions_probe_keyword():
     game.guess(st, "@a", "cat", T0)
     texts += [game.new_game(st, "@a", T0, secret="PLANET")["message"], game.guess(st, "@a", "zz", T0)["message"]]
     assert not any("probe WORD" in t or "call WORD" in t or "Probe " in t for t in texts)
-    assert "Type any word" in game.new_game(empty_chat("d"), "@a", T0, secret="CAT")["message"]
+    assert "Any word" in game.new_game(empty_chat("d"), "@a", T0, secret="CAT")["message"]
 
 
 def test_win_scoring_and_leaderboard():
@@ -121,7 +121,7 @@ def test_vote_majority_of_active_players():
     assert st["history"][-1]["status"] == "cancelled"
     assert st["leaderboard"] == {}
     assert [s["kind"] for s in r["renders"]] == ["cancelled"]
-    assert "Type `new game` to play again." in r["message"]
+    assert "Type new game to play again." in r["message"]
     assert game.active_game(st) is None
 
 
@@ -187,7 +187,7 @@ def test_cancel_does_not_start_a_new_game():
     game.guess(st, "@a", "stone", T0)
     r = game.vote(st, "@a", T0 + 5)
     assert r["status"] == "cancelled"
-    assert r["message"] == "Vote passed (1 of 1). The word was PLANET. Type `new game` to play again."
+    assert r["message"] == "Vote passed (1 of 1). The word was PLANET. Type new game to play again."
     assert r["renders"][0]["kind"] == "cancelled" and len(r["renders"]) == 1
     assert st["game"]["status"] == "cancelled"
     assert game.guess(st, "@a", "cane", T0 + 6)["status"] == "no_game"

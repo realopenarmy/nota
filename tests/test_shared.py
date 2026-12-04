@@ -87,7 +87,7 @@ def test_create_saves_membership_and_routes_words(fake):
     fake.replies["guess"] = (200, {"ok": True, "status": "not_your_turn", "turn": "Ben",
                                    "state": state(turn={**state()["turn"], "player": "Ben", "you": False})})
     r = say("cat")
-    assert r["status"] == "not_your_turn" and "It's Ben's" in r["message"]
+    assert r["status"] == "not_your_turn" and "Ben's" in r["message"]
     # the game has moved on from the lobby they last saw, so the current board is attached
     assert r["images"]
     assert any(c[0] == "/rooms/K7P3/guess" and c[1].get("word") == "cat" for c in fake.calls)
@@ -170,7 +170,7 @@ def test_server_down_is_a_snag_not_a_crash(fake):
         raise shared.ServerError("down")
     fake.replies["guess"] = boom
     r = say("ant")
-    assert r["status"] == "error" and "snag" in r["message"]
+    assert r["status"] == "error" and "Couldn't reach" in r["message"]
 
 
 def test_room_gone_clears_membership(fake):
@@ -245,8 +245,8 @@ def test_event_game_over_uses_server_result(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, last=last)})
     r = shared.event("main", ev("game_over", word="FAKE", winner="Mallory"))
     assert "Ben called it: PLANT! +25" in r["message"] and "Mallory" not in r["message"]
-    assert "Ana types start for another round (or start 5 for a 5-letter word)." in r["message"]
-    assert "Friends can join with join K7P3, or invite them with invite @name." in r["message"]
+    assert "Ana types start (or start 5) for another round." in r["message"]
+    assert "Friends can join K7P3 or invite @name." in r["message"]
     assert r["renders"][0]["kind"] == "winner"
 
 
@@ -259,7 +259,7 @@ def test_cli_event_output_shape(fake, capsys):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(turn={**state()["turn"], "nudged": True})})
     cli.main(["event", "--chat", "main", json.dumps({"nota_event": {"v": 1, "id": "n2", "type": "one_minute_left", "room": "K7P3"}})])
     out = json.loads(capsys.readouterr().out)
-    assert out["status"] == "one_minute_left" and "1 minute left" in out["message"]
+    assert out["status"] == "one_minute_left" and "1 min left" in out["message"]
 
 
 def test_shared_board_renders_players_strip(fake):
@@ -268,7 +268,7 @@ def test_shared_board_renders_players_strip(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st})
     r = say("board")
     assert r["status"] == "board" and len(r["images"]) == 1 and os.path.exists(r["images"][0])
-    assert "Order: Ana \u2192 Ben" in r["message"]
+    assert "K7P3 · round 1 · 5 letters" in r["message"] and "Your turn, Ana" in r["message"]
 
 
 def test_cli_event_reads_stdin(fake, capsys, monkeypatch):
@@ -286,14 +286,14 @@ def test_over_text_invites_friends_and_mentions_start_n():
     st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
     msg = shared._over_text(st)
     assert msg == ("Vote passed (2 of 2). The word was STONE. "
-                   "Ana types start for another round (or start 5 for a 5-letter word). "
-                   "Friends can join with join K7P3, or invite them with invite @name.")
+                   "Ana types start (or start 5) for another round. "
+                   "Friends can join K7P3 or invite @name.")
     last = {"status": "won", "word": "PLANT", "winner": "Ben", "points": 25, "guesses": 7,
             "votes": 0, "players": 2, "round": 1, "endedAt": 1}
     st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
     msg = shared._over_text(st)
-    assert msg.endswith("Ana types start for another round (or start 5 for a 5-letter word). "
-                        "Friends can join with join K7P3, or invite them with invite @name.")
+    assert msg.endswith("Ana types start (or start 5) for another round. "
+                        "Friends can join K7P3 or invite @name.")
 
 
 def test_start_n_is_sent_and_out_of_range_is_rejected(fake):
@@ -374,7 +374,7 @@ def test_invite_sent_and_not_set_up_messages(fake):
     r = say("invite @ben @cy")
     assert fake.calls[-1] == ("/rooms/K7P3/invite", {"token": "t" * 48, "handles": ["@ben", "@cy"]})
     assert r["status"] == "invited"
-    assert r["message"] == "Invite sent to @ben. @cy hasn't set up Nota invites yet. Send them the code K7P3 instead."
+    assert r["message"] == "Invite sent to @ben. @cy hasn't set up invites yet. Send them the code K7P3."
 
 
 def test_invite_queued_and_busy_give_the_code(fake):
@@ -393,10 +393,10 @@ def test_invite_during_a_round_and_rate_limit(fake):
     join_room(fake)
     fake.replies["invite"] = (200, {"ok": True, "status": "game_active", "state": state()})
     r = say("invite @ben")
-    assert r["status"] == "rejected" and "join K7P3" in r["message"]
-    fake.replies["invite"] = (429, {"ok": False, "status": "invite_limit", "message": "That's a lot of invites for one room."})
+    assert r["status"] == "rejected" and "code K7P3" in r["message"]
+    fake.replies["invite"] = (429, {"ok": False, "status": "invite_limit", "message": "Too many invites. Send the code K7P3, or try again in an hour."})
     r = say("invite @ben")
-    assert r["status"] in ("rejected", "rate_limited") and "a lot of invites" in r["message"]
+    assert r["status"] in ("rejected", "rate_limited") and "Too many invites" in r["message"]
 
 
 def inv(room="K7P3", frm="Ana", length=5, id_="inv-K7P3-abc"):
@@ -461,7 +461,7 @@ def test_plain_join_without_invites(fake):
 
 
 def test_invites_lists_pending(fake):
-    assert "aren't turned on" in say("invites")["message"]
+    assert "aren't on yet" in say("invites")["message"]
     with_handle(fake, [inv(), inv(room="ABCD", frm="Cy", length=None, id_="inv-ABCD-1")])
     r = say("invites")
     assert r["status"] == "invites"
@@ -478,7 +478,7 @@ def test_guide_in_a_shared_room_still_sends_the_pdf(fake):
     assert not r["images"]
     # did not call the server for this
     assert not any("/guide" in c[0] for c in fake.calls)
-    assert "guide" in say("rules")["message"]
+    assert "guide" in say("rules")["message"] and "help" in say("rules")["message"]
 
 
 def test_setup_status_reports_webhook_and_handle_and_the_offer(fake, capsys):
@@ -544,7 +544,7 @@ def test_vote_cancel_closes_a_lobby_or_over_room_for_the_host(fake):
             join_room(fake)
         r = say(text)
         assert r["status"] == "room_closed", (text, r)
-        assert r["message"] == "Room K7P3 is closed. Type new game to play solo, or new shared game."
+        assert r["message"] == "Room K7P3 is closed. Type new game or new shared game."
         assert not r["images"]
         assert shared.current_room("main") is None
         assert fake.calls[-1][0] == "/rooms/K7P3/vote"
@@ -556,7 +556,7 @@ def test_vote_cancel_closes_a_lobby_or_over_room_for_the_host(fake):
                                   "closed_by": "Ana", "word": "STONE", "last": last})
     r = say("vote cancel")
     assert r["status"] == "room_closed"
-    assert r["message"] == "The word was STONE. Room K7P3 is closed. Type new game to play solo, or new shared game."
+    assert r["message"] == "The word was STONE. Room K7P3 is closed. Type new game or new shared game."
     assert shared.current_room("main") is None
 
 
@@ -565,7 +565,7 @@ def test_non_host_vote_in_lobby_leaves_instead_of_closing(fake):
     fake.replies["vote"] = (200, {"ok": True, "status": "left", "room_closed": False})
     r = say("vote cancel")
     assert r["status"] == "left"
-    assert "You left shared game K7P3" in r["message"]
+    assert "You left K7P3" in r["message"]
     assert shared.current_room("main") is None
     assert fake.calls[-1][0] == "/rooms/K7P3/vote"
 
@@ -604,6 +604,6 @@ def test_room_closed_event_clears_membership(fake):
                                           "room": "K7P3", "closed_by": "Ana"}}
     r = shared.event("main", __import__("json").dumps(body))
     assert r["status"] == "room_closed"
-    assert r["message"] == "Room K7P3 is closed. Type new game to play solo, or new shared game."
+    assert r["message"] == "Room K7P3 is closed. Type new game or new shared game."
     assert shared.current_room("main") is None
     assert shared.event("main", __import__("json").dumps(body))["status"] == "ignored"

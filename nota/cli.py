@@ -30,7 +30,8 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*cancel\s*[.!]*\s*$", re.I), "cancel"),
     (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board"),
     (re.compile(r"^\s*(scores?|leaderboard)\s*[?.!]*\s*$", re.I), "scores"),
-    (re.compile(r"^\s*(rules|help)\s*[?.!]*\s*$", re.I), "rules"),
+    (re.compile(r"^\s*(help|commands|\?)\s*[?.!]*\s*$", re.I), "help"),
+    (re.compile(r"^\s*rules\s*[?.!]*\s*$", re.I), "rules"),
     (re.compile(r"^\s*(?:guide|how[\s-]+to[\s-]+play)\s*[?.!]*\s*$", re.I), "guide"),
 ]
 # old "probe WORD" / "call WORD" still work, silently
@@ -91,15 +92,17 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
     if cmd == "new":
         room = shared.current_room(chat)
         return {"status": "in_room", "renders": [],
-                "message": f"You're in shared game {room}. Type start for a new round (host), or leave to play solo here."}
+                "message": f"You're in {room}. Type start (host) or leave to play solo."}
     if cmd in ("vote", "cancel"):
         return shared.vote(chat)
     if cmd == "board":
         return shared.status(chat)
     if cmd == "scores":
         return shared.scores(chat)
-    if cmd in ("rules", "help"):
+    if cmd == "rules":
         return {"status": "rules", "message": shared.SHARED_RULES, "renders": []}
+    if cmd == "help":
+        return game.help_text()
     if cmd == "guide":
         return game.guide()
     if cmd in ("bare", "guess"):
@@ -142,6 +145,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
     if cmd == "guide":
         return finish(game.guide(), chat, "guide")
+    if cmd == "help":
+        return finish(game.help_text(), chat, "help")
     in_room = shared.current_room(chat) is not None
     if cmd == "join_invite":
         if in_room:
@@ -156,7 +161,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                 res = shared.join_invite(chat, player)
             except shared.ServerError:
                 res = {"status": "error", "renders": [],
-                       "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
+                       "message": "Couldn't reach the Nota server. Try again in a moment."}
             if res["status"] == "no_invites" and _solo_active(chat):
                 cmd, word = "bare", "JOIN"  # no invite waiting: mid solo game it's a guess, as before
             else:
@@ -168,7 +173,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             res = shared.invites(chat)
         except shared.ServerError:
             res = {"status": "error", "renders": [],
-                   "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
+                   "message": "Couldn't reach the Nota server. Try again in a moment."}
         return finish(res, chat, cmd)
     if cmd == "invite" and not in_room:
         return finish(shared.invite(chat, []), chat, cmd)
@@ -182,7 +187,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             res = run_shared(cmd, chat, player, word)
         except shared.ServerError:
             res = {"status": "error", "renders": [],
-                   "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
+                   "message": "Couldn't reach the Nota server. Try again in a moment."}
         if res.get("status") == "ignored":
             return finish(res, chat, cmd)
         if msg_id and res.get("status") != "error":
@@ -192,8 +197,10 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
     rng = random.Random(seed) if seed is not None else None
     if cmd == "probe" or cmd == "call":  # old names for guess
         cmd = "guess"
-    if cmd in ("rules", "help"):
+    if cmd == "rules":
         res = game.rules_text()
+    elif cmd == "help":
+        res = game.help_text()
     else:
         with locked_chat(chat) as st:
             seen = st.setdefault("seen", {})
@@ -263,6 +270,7 @@ def main(argv=None) -> int:
         common(sub.add_parser(name), need_player=False)
     sub.add_parser("rules")
     sub.add_parser("help")
+    sub.add_parser("commands")
     sub.add_parser("guide", help="the how-to-play PDF")
     sp = sub.add_parser("say", help="route a raw chat message; status 'ignored' if not a command")
     common(sp)
@@ -296,8 +304,10 @@ def main(argv=None) -> int:
         from pathlib import Path
         from . import render
         out = {"status": "ok", "image": str(render.render_avatar(Path(a.out)))}
-    elif a.cmd in ("rules", "help"):
+    elif a.cmd == "rules":
         out = run("rules", "-", None)
+    elif a.cmd in ("help", "commands"):
+        out = run("help", "-", None)
     elif a.cmd == "guide":
         out = run("guide", "-", None)
     elif a.cmd == "event":
