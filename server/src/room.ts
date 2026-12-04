@@ -7,7 +7,7 @@ import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
   parseWordLength, applyTurnPace, uniqueName, validWebhookUrl, votesNeeded, winPoints,
   INVITE_TTL_MS, INVITE_WEBHOOK_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
-  NORMAL_TURN_MS, GRACE_MS,
+  NORMAL_TURN_MS, FAST_TURN_MS, GRACE_MS,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
   normalizeHandle, validOwnerKey, webhookLogLine, webhookOk, type Invite,
 } from "./logic";
@@ -165,7 +165,7 @@ export class Room extends DurableObject<Env> {
         turn: g ? g.turn === p.id : false, webhook: me && p.id === me.id ? !!p.hook : undefined,
         points: r.scores[p.name]?.points ?? 0, wins: r.scores[p.name]?.wins ?? 0,
       })),
-      length: rowsFrom ? rowsFrom.secret.length : null,
+      length: rowsFrom ? rowsFrom.secret.length : r.wordLength,
       rows: (rowsFrom?.rows ?? []).map((x) => ({ ...x, color: colors.get(x.player) ?? "#8a7050" })),
       turn: g ? {
         player: this.name(g.turn), you: me ? g.turn === me.id : false, seq: g.turnSeq,
@@ -362,6 +362,31 @@ export class Room extends DurableObject<Env> {
     return this.ok(me, "webhook_saved");
   }
 
+  private peekSecret(): string {
+    const r = this.room!;
+    if (r.forced.length) return r.forced[0]!;
+    return pickSecret(secretWords(), rand01, new Set(r.recent), r.wordLength ?? undefined).toUpperCase();
+  }
+
+  private takeSecret(secret: string): void {
+    const r = this.room!;
+    if (r.forced.length && r.forced[0] === secret) r.forced.shift();
+    r.recent = [...r.recent, secret].slice(-RECENT_SECRETS);
+  }
+
+  private beginRound(secret: string, now: number): Game {
+    const r = this.room!;
+    r.round += 1;
+    r.status = "active";
+    r.last = null;
+    const first = r.players[0].id;
+    const g: Game = { secret, startedAt: now, rows: [], turn: first, turnStart: now, deadline: 0, skipAt: 0, nudged: false, turnSeq: 0, votes: [], skipsInRow: 0 };
+    this.beginTurn(g, first, now);
+    r.game = g;
+    for (const p of r.players) p.skipsInRow = 0;
+    return g;
+  }
+
   async start(token: unknown, length?: unknown, pace?: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
@@ -376,17 +401,9 @@ export class Room extends DurableObject<Env> {
     if (paced.error) return err(400, "bad_pace", paced.error);
     r.cfg.turnMs = paced.turnMs;
     const now = Date.now();
-    const secret = r.forced.length
-      ? r.forced.shift()!
-      : pickSecret(secretWords(), rand01, new Set(r.recent), r.wordLength ?? undefined).toUpperCase();
-    r.recent = [...r.recent, secret].slice(-RECENT_SECRETS);
-    r.round += 1;
-    r.status = "active";
-    r.last = null;
-    const g: Game = { secret, startedAt: now, rows: [], turn: r.players[0].id, turnStart: now, deadline: 0, skipAt: 0, nudged: false, turnSeq: 0, votes: [], skipsInRow: 0 };
-    this.beginTurn(g, r.players[0].id, now);
-    r.game = g;
-    for (const p of r.players) p.skipsInRow = 0;
+    const secret = this.peekSecret();
+    this.takeSecret(secret);
+    const g = this.beginRound(secret, now);
     const out: Outgoing[] = [];
     for (const p of this.others(me)) {
       out.push(p.id === g.turn ? this.turnEvent(g)[0] : this.ev("game_started", p, { turn: this.name(g.turn), length: secret.length, deadline: g.deadline }));
@@ -396,20 +413,59 @@ export class Room extends DurableObject<Env> {
     return this.ok(me, "started", {}, 200);
   }
 
-  async guess(token: unknown, raw: unknown): Promise<Reply> {
+  async setPace(token: unknown, pace: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
     const r = this.room!;
+    if (r.status === "active") return this.ok(me, "game_active");
+    if (r.host !== me.id) return { http: 403, body: { ok: false, status: "not_host", message: "Only the host can set the turn speed.", state: this.view(me) } };
+    const paced = applyTurnPace(r.cfg.turnMs, pace ?? "");
+    if (paced.error) return err(400, "bad_pace", paced.error);
+    if (pace == null || String(pace).trim() === "") return err(400, "bad_pace", "Turn speed is fast or normal.");
+    r.cfg.turnMs = paced.turnMs;
+    await this.save();
+    return this.ok(me, "pace_set", { pace: r.cfg.turnMs === FAST_TURN_MS ? "fast" : "normal" });
+  }
+
+  async guess(token: unknown, raw: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const word = normalizeWord(raw);
+    const r = this.room!;
+    if (r.status === "lobby" || r.status === "over") return this.openWithGuess(me, word);
     const g = r.game;
     if (r.status !== "active" || !g) { await this.save(); return this.ok(me, "no_game"); }
     if (g.turn !== me.id) { await this.save(); return this.ok(me, "not_your_turn", { turn: this.name(g.turn) }); }
-    const word = normalizeWord(raw);
+    return this.playGuess(me, word, Date.now(), {});
+  }
+
+  private async openWithGuess(me: Player, word: string): Promise<Reply> {
+    const r = this.room!;
+    if (r.host !== me.id) {
+      await this.save();
+      return this.ok(me, "waiting_for_host", { message: `Waiting for ${this.name(r.host)} to play the first word.` });
+    }
+    if (r.players.length < MIN_PLAYERS) {
+      await this.save();
+      return this.ok(me, "waiting_for_friend", { message: `Waiting for a friend to join: invite @name or share code ${r.code}.` });
+    }
+    const secret = this.peekSecret();
+    const bad = checkWord(word, secret.length, validBlob());
+    if (bad) { await this.save(); return this.ok(me, "rejected", { message: bad }); }
+    const now = Date.now();
+    this.takeSecret(secret);
+    this.beginRound(secret, now);
+    return this.playGuess(me, word, now, { opened: true });
+  }
+
+  private async playGuess(me: Player, word: string, now: number, extra: Record<string, unknown>): Promise<Reply> {
+    const r = this.room!;
+    const g = r.game!;
     const bad = checkWord(word, g.secret.length, validBlob());
     if (bad) { await this.save(); return this.ok(me, "rejected", { message: bad }); }
     const [a, b] = clue(g.secret, word);
     const dup = g.rows.find((x) => x.word === word);
     if (dup && word !== g.secret) { await this.save(); return this.ok(me, "repeat", { word, a, b, by: dup.player }); }
-    const now = Date.now();
     const kind: Kind = word.length === g.secret.length ? "call" : "probe";
     g.rows.push({ player: me.name, word, a, b, kind, t: now });
     me.skipsInRow = 0;
@@ -423,17 +479,32 @@ export class Room extends DurableObject<Env> {
       const out = this.overEvents(me);
       await this.save();
       this.send(out);
-      return this.ok(me, "won", { word, a, b, points: pts });
+      return this.ok(me, "won", { word, a, b, points: pts, ...extra });
     }
     if (kind === "call") {
       this.advance(g, now);
       const out = this.turnEvent(g);
+      if (extra.opened) {
+        for (const p of this.others(me)) {
+          if (p.id === g.turn) continue;
+          out.push(this.ev("game_started", p, { turn: this.name(g.turn), length: g.secret.length, deadline: g.deadline }));
+        }
+      }
       await this.save();
       this.send(out.filter((o) => o.to.id !== me.id));
-      return this.ok(me, "wrong_call", { word, a, b, next: this.name(g.turn) });
+      return this.ok(me, "wrong_call", { word, a, b, next: this.name(g.turn), ...extra });
+    }
+    if (extra.opened) {
+      const out: Outgoing[] = [];
+      for (const p of this.others(me)) {
+        out.push(this.ev("game_started", p, { turn: this.name(g.turn), length: g.secret.length, deadline: g.deadline }));
+      }
+      await this.save();
+      this.send(out);
+      return this.ok(me, "probed", { word, a, b, ...extra });
     }
     await this.save();
-    return this.ok(me, "probed", { word, a, b });
+    return this.ok(me, "probed", { word, a, b, ...extra });
   }
 
   /** Host closes the room for everyone. Callers must already be authenticated. */

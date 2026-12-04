@@ -4,7 +4,7 @@ import { Room, type Env, type Reply } from "./room";
 
 export { Room };
 
-const VERSION = "2026-12-04.1";
+const VERSION = "2026-12-04.2";
 const MAX_BODY = 4096;
 
 function json(body: unknown, status = 200): Response {
@@ -116,6 +116,7 @@ export default {
       }
       case "state": return reply(await stub.state(body.token));
       case "start": return reply(await stub.start(body.token, body.length, body.pace));
+      case "pace": return reply(await stub.setPace(body.token, body.pace));
       case "guess": return reply(await stub.guess(body.token, body.word));
       case "vote": return reply(await stub.vote(body.token));
       case "leave": return reply(await stub.leave(body.token));

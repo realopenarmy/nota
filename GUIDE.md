@@ -67,7 +67,7 @@ Nota: Here's the how-to-play guide.
 Quick tips and the command list. Also `?` or `commands`. Works any time, including mid-game; it never uses a turn.
 
 You: `help`  
-Nota: On your turn, any word up to the board's length is a clue; a full-length word is your call. / new game 5 — start a solo game (3–10 letters) / start 5 — host starts a shared round; start 5 fast for 2-min turns / …
+Nota: On your turn, any word up to the board's length is a clue; a full-length word is your call. / new game 5 — start a solo game (3–10 letters) / start 5 — or play a word once a friend joins; start 5 fast (or type fast in the lobby) for 2-min turns / …
 
 `report a problem`
 
@@ -128,14 +128,11 @@ Each friend plays from their own Nota, and everyone sees the same board.
 You get a room code. Invite friends with `invite @handle`, or text them the code. The word length is random until you set one.
 
 You: `new shared game`  
-Nota: K7P3 is open. Invite with invite @name, or they type join K7P3. Type start when ready (2–8 players). You go first. Type help for commands.
+Nota: K7P3 is open. Invite with invite @name, or they type join K7P3. Play your first word once a friend joins (2–8 players). Type fast for 2-min turns. Type help for commands.
 
 `new shared game 5`
 
-Same, and the room's words will be 5 letters. Any length from 3 to 10 works.
-
-You: `new shared game 5`  
-Nota: K7P3 is open. 5 letters. Invite with invite @name, or they type join K7P3. Type start when ready (2–8 players). You go first. Type help for commands.
+Same, and the room's words will be 5 letters (any length from 3 to 10). The reply is the same, plus "5 letters."
 
 `invite @ben`
 
@@ -149,14 +146,11 @@ Nota: Invite sent to @ben. @cy hasn't set up invites yet. Send them the code K7P
 Got an invite? Ben's Nota says "Ana invited you to a shared game (5 letters). Type join to play." Plain `join` accepts the newest invite.
 
 You: `join`  
-Nota: Joined K7P3. Players: Ana, Ben. Waiting for Ana to type start.
+Nota: Joined K7P3. Players: Ana, Ben. Waiting for Ana to play the first word.
 
 `join K7P3`
 
-Joining with the code works too (2 to 8 players).
-
-You: `join K7P3`  
-Nota: Joined K7P3. Players: Ana, Ben. Waiting for Ana to type start.
+Joining with the code works too (2 to 8 players). The reply is the same as plain `join`.
 
 `invites`
 
@@ -165,23 +159,18 @@ See the invites waiting for you. Each one lasts 24 hours, or until its room clos
 You: `invites`  
 Nota: Invites waiting: 1. Ana · room K7P3 · 5 letters · 23h left. Type join to play.
 
-`start`
+Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @name or share code K7P3." If a friend types a word first: "Waiting for Ana to play the first word."
 
-The host starts the round when everyone's in. Plain `start` keeps the room's current length (random if none was set).
+You: `crane`  
+Nota: Everyone's in · K7P3 · round 1 · 5 letters. Ana played CRANE: 1–0. Not it. Your turn, Ben (5:00).
 
-You: `start`  
-Nota: K7P3 · round 1 · 6 letters · 5 min turns. Your turn, Ana (5:00). Any word ≤6 letters = clue; a 6-letter word = your call.
+The host can type `fast` (or `normal`) in the lobby to set the turn speed without starting, then play a word. `start`, `start 5`, and `start 5 fast` still start a round with an empty board.
 
-`start 5`
-
-The host starts the round and sets the length to 5 letters for this round and later ones. Any length from 3 to 10 works.
+You: `fast`  
+Nota: Fast turns are on: 2 min + a 1-min warning. Play a word to start, or type start 5.
 
 You: `start 5`  
 Nota: K7P3 · round 1 · 5 letters · 5 min turns. Your turn, Ana (5:00). Any word ≤5 letters = clue; a 5-letter word = your call.
-
-`start 5 fast`
-
-The host starts the round with 2-minute turns (then the same 1-minute warning). `start fast` keeps the current length. Later rounds keep this speed until the host types `start 5` with `normal`, or `start normal`.
 
 You: `start 5 fast`  
 Nota: K7P3 · round 1 · 5 letters · 2 min turns. Your turn, Ana (2:00). Any word ≤5 letters = clue; a 5-letter word = your call.
@@ -203,9 +192,9 @@ Nota: You left K7P3. Type new game or new shared game.
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
 - **Your turn.** Type words for clues, as many as you like. A word of the full length is your call: right wins, wrong ends your turn.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
-- **Timer.** Each turn is 5 minutes by default. Then you get a "1 min left" note, and after 6 minutes the turn is skipped and passes to the next player. The host can type `start 5 fast` (or `start fast`) for 2-minute turns plus the same 1-minute warning; later rounds keep that speed until the host restarts with `normal`. If nobody plays for two full rounds, the game stops and shows the word.
+- **Timer.** Each turn is 5 minutes by default, then a "1 min left" note; after 6 minutes the turn is skipped. Type `fast` in the lobby, or `start 5 fast`, for 2-minute turns. Later rounds keep that speed until the host types `normal`. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then.
-- **Ending a round.** First right call wins 3 points per letter + 10. Mid-round, `vote cancel` (or `cancel`) ends the round when more than half of the players vote; with only one player left, it ends at once and closes the room. Nota waits, and the result message ends with an invite, for example: "Ana types start (or start 5) for another round. Friends can join K7P3 or invite @name." The host types `start` or `start 5`; the room keeps its own scores.
+- **Ending a round.** First right call wins 3 points per letter + 10. Mid-round, `vote cancel` (or `cancel`) ends the round when more than half of the players vote; with only one player left, it ends at once and closes the room. Then, for example: "Ana plays a word (or types start) for another round. Friends can join K7P3 or invite @name." The room keeps its own scores.
 - **Closing a room.** In the lobby or after a round, the host types `vote cancel` (or `cancel`) to close the room for everyone. Anyone else who types it just leaves. Nota says "Room K7P3 is closed. Type new game or new shared game."
 - **Invites.** To get invites, your Nota's owner tells Nota their X handle once and asks it to turn on invites. Invites go only to the Nota that registered that handle; a room can send up to 10 invites an hour.
 - **Typing `new game` in a room** just points you to `leave`; your solo game and scores are kept and come back after `leave`.

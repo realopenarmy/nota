@@ -401,6 +401,25 @@ def _last_move(st: dict) -> str:
     return f"{r['player']} · {r['word']} {pair}. "
 
 
+def _opening_line(st: dict) -> str:
+    """Short header when the host's first word (or an explicit start) has just opened a round."""
+    head = f"{st['code']} · round {st['round']} · {st['length']} letters. "
+    if st.get("round") == 1:
+        return f"Everyone's in · {head}"
+    return head
+
+
+def _opened_message(st: dict, status: str, body: dict) -> str:
+    me, word = st["you"], body.get("word")
+    pair = f"{body.get('a')}–{body.get('b')}"
+    prefix = _opening_line(st)
+    if status == "won":
+        return f"{prefix}{_over_text(st)}"
+    if status == "wrong_call":
+        return f"{prefix}{me} played {word}: {pair}. Not it. {_turn_line(st)}"
+    return f"{prefix}{me} · {word} {pair}. Still your turn ({_left(st)})."
+
+
 def _fingerprint(st: dict) -> str:
     t = st.get("turn") or {}
     last = st.get("last") or {}
@@ -447,11 +466,11 @@ def _over_renders(st: dict) -> list[dict]:
         color = next((p["color"] for p in st["players"] if p["name"] == last["winner"]), "#FF573E")
         return [{"kind": "winner", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
                  "player": last["winner"], "color": color, "points": last["points"], "probes": last["guesses"],
-                 "players": last["players"], "hint": "host types start (or start 5) for another round"}]
+                 "players": last["players"], "hint": "host plays a word (or types start) for another round"}]
     if last.get("status") == "cancelled":
         return [{"kind": "cancelled", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
                  "votes": last["votes"], "active": last["players"], "probes": last["guesses"],
-                 "note": "The host can type start (or start 5) for a new round.", "hint": "start  \u00b7  board  \u00b7  leave"}]
+                 "note": "The host can play a word (or type start) for a new round.", "hint": "start  \u00b7  board  \u00b7  leave"}]
     return []
 
 
@@ -460,7 +479,7 @@ def _next_round_line(st: dict) -> str:
     host, code = st.get("host"), st.get("code")
     parts = []
     if host:
-        parts.append(f"{host} types start (or start 5) for another round.")
+        parts.append(f"{host} plays a word (or types start) for another round.")
     if code:
         parts.append(f"Friends can join {code} or invite @name.")
     return (" " + " ".join(parts)) if parts else ""
@@ -493,7 +512,15 @@ def _status_text(st: dict) -> str:
         n = len(st["rows"])
         return f"{st['code']} · round {st['round']} · {st['length']} letters. {_turn_line(st)}"
     if st["status"] == "lobby":
-        host_hint = "Type start when everyone's in." if st["players"] and st["host"] == st["you"] else f"Waiting for {st['host']} to type start."
+        n = len(st["players"])
+        if n >= 2 and st.get("host") == st.get("you"):
+            host_hint = "Play the first word to start, or type start 5."
+        elif n >= 2:
+            host_hint = f"Waiting for {st['host']} to play the first word."
+        elif st.get("host") == st.get("you"):
+            host_hint = "Play your first word once a friend joins."
+        else:
+            host_hint = f"Waiting for {st['host']} to play the first word."
         return (f"{_lobby_text(st)} Invite with invite @name, or they type join {st['code']}. {host_hint}")
     return _over_text(st)
 
@@ -622,7 +649,8 @@ def create(chat: str, player: str, length: int | str | None = None) -> dict:
     alert = "" if load_webhook() else " Turn alerts are off — type board to check."
     length_note = f" {n} letters." if n else ""
     msg = (f"{body['code']} is open.{length_note} Invite with invite @name, or they type join {body['code']}. "
-           f"Type start when ready (2–{st['limits']['max_players']} players). You go first.{alert} {HELP_HINT}")
+           f"Play your first word once a friend joins (2–{st['limits']['max_players']} players). "
+           f"Type fast for 2-min turns.{alert} {HELP_HINT}")
     return _res("shared_created", msg, room=body["code"], fingerprint=_fingerprint(st))
 
 
@@ -648,7 +676,7 @@ def join(chat: str, player: str, code_raw: str) -> dict:
         msg = f"Joined {st['code']}.{renamed} {_turn_line(st)}"
         return _state_res("shared_joined", st, msg)
     msg = (f"Joined {st['code']}.{renamed} Players: {', '.join(p['name'] for p in st['players'])}. "
-           f"Waiting for {st['host']} to type start.")
+           f"Waiting for {st['host']} to play the first word.")
     return _res("shared_joined", msg, room=st["code"], fingerprint=_fingerprint(st))
 
 
@@ -730,6 +758,27 @@ def start(chat: str, spec: int | str | None = None) -> dict:
     return _state_res("started", st, msg)
 
 
+def set_pace(chat: str, pace: str) -> dict:
+    rec, body, alt = _act(chat, "pace", {"pace": pace}, retry=False)
+    if body is None:
+        return alt if alt.get("status") != "ignored" else _res("game_active", "")
+    s = body["status"]
+    if s == "game_active":
+        return _res("game_active", "")
+    if s in ("not_host", "bad_pace"):
+        return _res("rejected", body.get("message") or "Turn speed is fast or normal.")
+    st = body["state"]
+    mins = int(st["limits"]["turn_s"] // 60) or st["limits"]["turn_s"]
+    ready = len(st.get("players") or []) >= 2
+    if pace == "fast":
+        hint = "Play a word to start, or type start 5." if ready else "Play a word once a friend joins, or type start 5."
+        msg = f"Fast turns are on: {mins} min + a 1-min warning. {hint}"
+    else:
+        hint = "Play a word to start, or type start 5 fast." if ready else "Play a word once a friend joins, or type start 5 fast."
+        msg = f"{mins} min turns are on. {hint}"
+    return _res("pace_set", msg, fingerprint=_fingerprint(st))
+
+
 def guess(chat: str, word: str, bare: bool = False) -> dict:
     rec, body, alt = _act(chat, "guess", {"word": word}, retry=False)
     if body is None:
@@ -737,9 +786,22 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
     st = body["state"]
     s = body["status"]
     me = st["you"]
+    if s == "waiting_for_friend":
+        return _res("waiting_for_friend", body.get("message") or f"Waiting for a friend to join: invite @name or share code {st['code']}.",
+                    fingerprint=_fingerprint(st))
+    if s == "waiting_for_host":
+        return _res("waiting_for_host", body.get("message") or f"Waiting for {st['host']} to play the first word.",
+                    fingerprint=_fingerprint(st))
     if s == "not_your_turn":
         return _res("not_your_turn", f"Not your turn, {me}. {body['turn']}'s ({_left(st)}).")
     if s == "no_game":
+        if st.get("status") in ("lobby", "over"):
+            if st.get("host") and st.get("host") != me:
+                return _res("waiting_for_host", f"Waiting for {st['host']} to play the first word.",
+                            fingerprint=_fingerprint(st))
+            if len(st.get("players") or []) < 2:
+                return _res("waiting_for_friend", f"Waiting for a friend to join: invite @name or share code {st['code']}.",
+                            fingerprint=_fingerprint(st))
         if bare and st.get("status") != "over":
             return _res("ignored", "", fingerprint=_fingerprint(st))
         return _res("no_game", _status_text(st), fingerprint=_fingerprint(st))
@@ -749,6 +811,8 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
         who = "you" if body["by"] == me else body["by"]
         return _res("repeat", f"{body['word']} was already tried by {who}: {body['a']}\u2013{body['b']}.")
     pair = f"{body['a']}\u2013{body['b']}"
+    if body.get("opened") and s in ("won", "wrong_call", "probed"):
+        return _state_res(s, st, _opened_message(st, s, body))
     if s == "won":
         return _state_res("won", st, _over_text(st))
     if s == "wrong_call":
@@ -1020,7 +1084,8 @@ def event(chat: str, raw: str) -> dict:
         if not (active and turn.get("you")):
             # Still show the board: a late wake shouldn't stay silent after a move.
             return _state_res("catch_up", st, f"{skip}{_catch_up_message(st)}")
-        return _state_res("your_turn", st, f"{skip}{_last_move(st)}{_turn_line(st)}")
+        opened = _opening_line(st) if len(st.get("rows") or []) == 1 else ""
+        return _state_res("your_turn", st, f"{skip}{opened}{_last_move(st)}{_turn_line(st)}")
     if t == "one_minute_left":
         if not (active and turn.get("you") and turn.get("nudged")):
             return _res("ignored", "", stale=True)
@@ -1035,9 +1100,11 @@ def event(chat: str, raw: str) -> dict:
     if t == "game_started":
         if not active:
             return _res("ignored", "", stale=True)
+        if st.get("rows"):
+            return _state_res("game_started", st, f"{_opening_line(st)}{_last_move(st)}{_turn_line(st)}")
         return _state_res("game_started", st, f"{st['code']} is on · {st['length']} letters · {int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']} min turns. {_turn_line(st)}")
     if t == "player_joined":
-        host = " Type start when everyone's in." if st["status"] != "active" and st["host"] == st["you"] else ""
+        host = " Play the first word to start." if st["status"] != "active" and st["host"] == st["you"] else ""
         return _res("player_joined", f"{ev.get('joined', 'A player')} joined {st['code']}. {_lobby_text(st)}{host}")
     if t == "player_left":
         extra = f" {_turn_line(st)}" if active else ""
@@ -1047,6 +1114,6 @@ def event(chat: str, raw: str) -> dict:
 
 SHARED_RULES = """Shared games
 new shared game (or new shared game 5, 3–10 letters) opens a room. Invite with invite @handle, or they type join CODE (2–8 players). Invited? Type join (or invites).
-The host types start (or start 5). Turns are 5 minutes each, or start 5 fast for 2-minute turns; then a 1-min warning, then the turn passes. On your turn, any word up to the board's length is a clue A–B; a full-length word is your call. First right call wins (3 per letter + 10).
-vote cancel (or cancel): in the lobby the host closes the room; anyone else leaves. Mid-round, more than half of the players ends the round (one player closes the room). Then the host types start again.
+Once a friend has joined, the host plays a word to start the round (it counts as their first guess). Or the host types start (or start 5). Turns are 5 minutes each; type fast in the lobby, or start 5 fast, for 2-minute turns. Then a 1-min warning, then the turn passes. On your turn, any word up to the board's length is a clue A–B; a full-length word is your call. First right call wins (3 per letter + 10).
+vote cancel (or cancel): in the lobby the host closes the room; anyone else leaves. Mid-round, more than half of the players ends the round (one player closes the room). Then the host plays a word, or types start, for the next round.
 Also: board, scores, leave, guide, help."""

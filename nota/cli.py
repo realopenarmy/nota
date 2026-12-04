@@ -123,7 +123,7 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
     if cmd == "new":
         room = shared.current_room(chat)
         return {"status": "in_room", "renders": [],
-                "message": f"You're in {room}. Type start (host) or leave to play solo."}
+                "message": f"You're in {room}. Play a word to start (host), or leave to play solo."}
     if cmd in ("vote", "cancel"):
         return shared.vote(chat)
     if cmd == "board":
@@ -140,6 +140,10 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         w = word or ""
         if cmd == "bare" and not rules.is_word(w) and w.lower() in CHATTER:
             return {"status": "ignored", "message": "", "renders": []}
+        if cmd == "bare" and w.lower() in ("fast", "normal") and shared.current_room(chat):
+            res = shared.set_pace(chat, w.lower())
+            if res["status"] != "game_active":
+                return res
         return shared.guess(chat, w, bare=(cmd == "bare"))
     raise SystemExit(f"unknown command {cmd}")
 

@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-04.2
+
+The host's first word starts a shared round once a friend has joined.
+
+- **Play a word to start.** In a shared room with two or more players, the host's first word starts the round and counts as their first guess (the same between rounds). An invalid word is rejected and starts nothing. The room keeps its length and speed. Friends who type a word in the lobby are told they're waiting for the host; a host who is still alone is asked to invite a friend.
+- **Fast in the lobby.** The host can type `fast` or `normal` in the lobby or between rounds to set the turn speed without starting. `start`, `start 5`, and `start 5 fast` still work.
+- **Help and guide.** Help, the playbook, and the how-to-play guide cover playing a word to start.
+
 ## 2026-12-04.1
 
 The host can start a shared game with faster 2-minute turns.
