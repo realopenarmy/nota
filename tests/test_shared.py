@@ -87,8 +87,10 @@ def test_create_saves_membership_and_routes_words(fake):
     fake.replies["guess"] = (200, {"ok": True, "status": "not_your_turn", "turn": "Ben",
                                    "state": state(turn={**state()["turn"], "player": "Ben", "you": False})})
     r = say("cat")
-    assert r["status"] == "not_your_turn" and "It's Ben's" in r["message"] and r["images"] == []
-    assert fake.calls[-1][0] == "/rooms/K7P3/guess" and fake.calls[-1][1]["word"] == "cat"
+    assert r["status"] == "not_your_turn" and "It's Ben's" in r["message"]
+    # the game has moved on from the lobby they last saw, so the current board is attached
+    assert r["images"]
+    assert any(c[0] == "/rooms/K7P3/guess" and c[1].get("word") == "cat" for c in fake.calls)
 
 
 def test_solo_state_untouched_while_in_room(fake):
@@ -114,9 +116,38 @@ def test_message_id_dedupes_shared_moves(fake):
 
 def test_bare_word_before_start_is_quiet(fake):
     join_room(fake)
-    fake.replies["guess"] = (200, {"ok": True, "status": "no_game", "state": state(status="lobby", turn=None)})
+    lobby = state(status="lobby", turn=None, length=None, rows=[])
+    fake.replies["guess"] = (200, {"ok": True, "status": "no_game", "state": lobby})
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": lobby})
     assert say("table")["status"] == "ignored"
     assert say("lol")["status"] == "ignored"
+
+
+def test_missed_turn_shows_up_when_they_type_anything(fake):
+    join_room(fake)
+    moved = state(rows=[{"player": "host", "word": "APPLE", "a": 1, "b": 0, "kind": "call", "color": "#FF573E"}],
+                  turn={**state()["turn"], "player": "Ben", "you": True, "seq": 2})
+    moved["you"] = "Ben"
+    moved["players"] = [{"name": "host", "color": "#FF573E", "turn": False},
+                        {"name": "Ben", "color": "#14AAA4", "turn": True}]
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
+    r = say("lol")
+    assert r["status"] == "catch_up" and r["images"]
+    assert "host calls APPLE: 1–0. Not it." in r["message"]
+    assert "Your turn, Ben" in r["message"]
+    r = say("lol")
+    assert r["status"] == "ignored" and not r.get("images")
+
+
+def test_unparsed_chat_catches_up_a_missed_board(fake, capsys):
+    join_room(fake)
+    moved = state(rows=[{"player": "host", "word": "APPLE", "a": 1, "b": 0, "kind": "call", "color": "#FF573E"}],
+                  turn={**state()["turn"], "player": "Ben", "you": True, "seq": 2})
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
+    assert cli.main(["say", "--chat", "main", "--player", "Ben", "hey, did it start?"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "catch_up" and out["images"]
+    assert "host calls APPLE: 1–0. Not it." in out["message"]
 
 
 def test_server_down_is_a_snag_not_a_crash(fake):
@@ -169,8 +200,11 @@ def ev(type_, **kw):
 
 def test_event_your_turn_reads_fresh_state(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state",
+                                   "state": state(rows=[{"player": "Ben", "word": "APPLE", "a": 1, "b": 0, "kind": "call", "color": "#14AAA4"}])})
     r = shared.event("main", ev("your_turn"))
     assert r["status"] == "your_turn" and "Your turn, Ana" in r["message"] and r["renders"]
+    assert "Ben calls APPLE: 1–0. Not it." in r["message"]
     assert fake.calls[-1][0] == "/rooms/K7P3/state"
     assert shared.event("main", ev("your_turn"))["status"] == "ignored"  # same id again
 
@@ -178,9 +212,13 @@ def test_event_your_turn_reads_fresh_state(fake):
 def test_event_stale_or_foreign_is_ignored(fake):
     assert shared.event("main", ev("your_turn"))["status"] == "ignored"  # not in a room
     join_room(fake)
-    fake.replies["state"] = (200, {"ok": True, "status": "state",
-                                   "state": state(turn={**state()["turn"], "player": "Ben", "you": False})})
-    assert shared.event("main", ev("your_turn"))["status"] == "ignored"  # no longer my turn
+    moved = state(turn={**state()["turn"], "player": "Ben", "you": False},
+                  rows=[{"player": "Ana", "word": "APPLE", "a": 1, "b": 0, "kind": "call", "color": "#FF573E"}])
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
+    late = shared.event("main", ev("your_turn"))
+    assert late["status"] == "catch_up" and late["renders"]
+    assert "Ana calls APPLE: 1–0. Not it." in late["message"]
+    assert "Ben's turn" in late["message"]
     other = json.dumps({"nota_event": {"v": 1, "id": "Z-1", "type": "your_turn", "room": "ZZZZ"}})
     assert shared.event("main", other)["status"] == "ignored"
     assert shared.event("main", "not json")["status"] == "ignored"
@@ -201,6 +239,7 @@ def test_event_game_over_uses_server_result(fake):
 
 def test_cli_event_output_shape(fake, capsys):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, length=None)})
     cli.main(["event", "--chat", "main", ev("one_minute_left")])
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "ignored" and out["message"] == "" and out["images"] == []  # not nudged yet
@@ -435,6 +474,9 @@ def test_setup_status_reports_webhook_and_handle_and_the_offer(fake, capsys):
     assert r["webhook"] is False and r["handle"] is None
     assert r["ask_handle"] is True
     assert r["handle_prompt"] == shared.HANDLE_PROMPT
+    assert r["routine_prompt"] == shared.TURN_ALERT_PROMPT
+    assert "WakeParent" in r["routine_prompt"]
+    assert "nota event --chat main" in r["routine_prompt"]
     assert r["handle_offer"] == "pending"
     assert r["already_registered"] is False
     assert "Turn alerts are off." in r["message"]

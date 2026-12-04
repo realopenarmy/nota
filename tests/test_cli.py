@@ -233,6 +233,9 @@ def test_setup_md_covers_first_conversation_and_avoids_a_web_guide_link():
     assert "github.com/realopenarmy/nota/blob" not in text
     assert "report a problem" in text
     assert "images and then every file in files" in text
+    assert "WakeParent" in text
+    assert "nota event --chat main" in text
+    assert "routine_prompt" in text
 
 
 def test_guide_has_report_a_problem_example():

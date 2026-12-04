@@ -21,7 +21,9 @@ export interface Env {
 export const DEFAULTS = { turnMs: 5 * 60_000, graceMs: 60_000, idleMs: 24 * 3600_000 };
 const RATE_PER_MIN = 30;
 const RECENT_SECRETS = 200;
-const WEBHOOK_TIMEOUT_MS = 5000;
+const INVITE_WEBHOOK_TIMEOUT_MS = 5000;
+// Turn-alert routines need time to boot, run `nota event`, and post the board. A 5s abort cancels that run.
+const WEBHOOK_TIMEOUT_MS = 20_000;
 
 type Kind = "probe" | "call";
 interface Hook { url: string; key: string | null }
@@ -201,7 +203,7 @@ export class Room extends DurableObject<Env> {
     invited: "You were invited to a shared game",
   };
 
-  private static async post(hook: Hook, event: Record<string, unknown>, attempts = 2): Promise<boolean> {
+  private static async post(hook: Hook, event: Record<string, unknown>, attempts = 2, timeoutMs = WEBHOOK_TIMEOUT_MS): Promise<boolean> {
     const body = JSON.stringify({
       context: `Nota shared game ${event.room}: ${Room.CONTEXT[event.type as string] ?? event.type}. Pass this whole JSON body to nota event.`,
       nota_event: event,
@@ -210,7 +212,7 @@ export class Room extends DurableObject<Env> {
     if (hook.key) headers.authorization = `Bearer ${hook.key}`;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
+        const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(timeoutMs) });
         if (webhookOk(res.status)) return true;
         if (res.status < 500) return false; // 4xx: the hook rejected it; don't retry
       } catch {
@@ -221,7 +223,8 @@ export class Room extends DurableObject<Env> {
   }
 
   private async deliver(out: Outgoing[]): Promise<void> {
-    await Promise.all(out.filter((o) => o.to.hook).map(({ to, event }) => Room.post(to.hook!, event)));
+    // One 20s attempt: a retry would cut off a routine that was still posting.
+    await Promise.all(out.filter((o) => o.to.hook).map(({ to, event }) => Room.post(to.hook!, event, 1)));
   }
 
   private send(out: Outgoing[]): void {
@@ -501,7 +504,7 @@ export class Room extends DurableObject<Env> {
       const res = await (this.env.ROOMS.getByName(`@${h}`) as unknown as Room).handleAddInvite(inv);
       const event = { v: 1, type: "invited", handle: h, ...inv };
       // Await the wake (one attempt) so "sent" means a 2xx, not merely that the handle is claimed.
-      const delivered = res.hook ? await Room.post(res.hook, event, 1) : false;
+      const delivered = res.hook ? await Room.post(res.hook, event, 1, INVITE_WEBHOOK_TIMEOUT_MS) : false;
       results.push({ handle: h, status: inviteResultStatus({ registered: res.registered, stored: res.stored, delivered }) });
     }
     return this.ok(me, "invited", { results, bad });

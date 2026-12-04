@@ -121,6 +121,7 @@ def _solo_active(chat: str) -> bool:
 
 
 def finish(res: dict, chat: str, cmd: str) -> dict:
+    res = shared.with_catch_up(chat, res)
     key = chat_key(chat)
     specs = res.get("renders", [])
     if specs:
@@ -129,7 +130,7 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     else:
         images = []
     files = [str(f) for f in (res.get("files") or [])]
-    out = {k: v for k, v in res.items() if k not in ("renders", "files")}
+    out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint")}
     out["command"] = cmd
     out["images"] = images
     out["image"] = images[0] if images else None
@@ -183,7 +184,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             res = {"status": "error", "renders": [],
                    "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
         if res.get("status") == "ignored":
-            return {"status": "ignored", "message": "", "images": [], "image": None, "files": [], "command": cmd}
+            return finish(res, chat, cmd)
         if msg_id and res.get("status") != "error":
             shared.seen_put(chat, msg_id, res)
         return finish(res, chat, cmd)
@@ -304,8 +305,7 @@ def main(argv=None) -> int:
             res = shared.event(a.chat, sys.stdin.read() if a.payload == "-" else a.payload)
         except shared.ServerError:
             res = {"status": "ignored", "message": "", "renders": [], "error": "server unreachable"}
-        out = finish(res, a.chat, "event") if res["status"] != "ignored" else {
-            "status": "ignored", "message": "", "images": [], "image": None, "files": [], **{k: v for k, v in res.items() if k not in ("status", "message", "renders")}}
+        out = finish(res, a.chat, "event") if res["status"] != "ignored" else finish({"status": "ignored", "message": "", "renders": []}, a.chat, "event")
     elif a.cmd == "webhook":
         if a.action == "set":
             if not a.url:
@@ -339,7 +339,7 @@ def main(argv=None) -> int:
     elif a.cmd == "say":
         parsed = parse(a.text)
         if not parsed:
-            out = {"status": "ignored", "message": "", "images": [], "image": None, "files": []}
+            out = finish({"status": "ignored", "message": "", "renders": []}, a.chat, "say")
         else:
             cmd, word = parsed
             out = run(cmd, a.chat, a.player, word, a.now, a.msg)

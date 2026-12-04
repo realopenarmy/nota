@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.10
+
+Turn alerts now have time to post the board in the friend's chat, and a missed wake shows up when they type anything.
+
+- **Wakes.** The server waits up to 20 seconds for the turn-alert webhook (it was 5, which cut off the routine after a brief spinner). "Invite sent" is still a 5-second check.
+- **Routine.** The "Nota turn alerts" prompt tells the run to call WakeParent so the message and board appear in this chat, and to run `nota event` immediately (no reading other files first). After an update, Nota updates that prompt on the existing routine.
+- **Catch-up.** If a wake is missed, the next message in the room — including chatter, or a word played off-turn — shows the current board and the last move.
+
 ## 2026-12-03.9
 
 Invite sent only appears after the friend's Nota received the wake; otherwise the invite is queued and you get the room code.
