@@ -190,3 +190,23 @@ export function addInvite(list: Invite[], inv: Invite, now: number): Invite[] {
   const kept = list.filter((x) => x.exp > now && x.room !== inv.room);
   return [...kept, inv].slice(-MAX_PENDING_INVITES);
 }
+
+/** HTTP 2xx: the only webhook response that counts as delivered. */
+export function webhookOk(status: number): boolean {
+  return status >= 200 && status < 300;
+}
+
+/** Re-claim with no webhook URL keeps the hook already stored for this handle. */
+export function nextHandleHook<T>(existing: T | null | undefined, incoming: T | null): T | null {
+  return incoming ?? existing ?? null;
+}
+
+export type InviteDelivery = "sent" | "queued" | "not_set_up" | "busy";
+
+/** "sent" only after a 2xx wake; "queued" when the invite is stored but the wake failed or there is no hook. */
+export function inviteResultStatus(opts: { registered: boolean; stored: boolean; delivered: boolean }): InviteDelivery {
+  if (!opts.registered) return "not_set_up";
+  if (opts.stored && opts.delivered) return "sent";
+  if (opts.stored) return "queued";
+  return "busy";
+}

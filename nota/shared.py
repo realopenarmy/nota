@@ -733,17 +733,24 @@ def invite(chat: str, raw: list[str]) -> dict:
         return _res("rejected", body.get("message", "The server said no."))
     res = body.get("results") or []
     sent = [f"@{r['handle']}" for r in res if r["status"] == "sent"]
+    queued = [f"@{r['handle']}" for r in res if r["status"] == "queued"]
+    busy = [f"@{r['handle']}" for r in res if r["status"] == "busy"]
     unset = [f"@{r['handle']}" for r in res if r["status"] == "not_set_up"]
     bad = [str(b) if str(b).startswith("@") else f"@{b}" for b in body.get("bad") or []]
     parts = []
     if sent:
         parts.append(f"Invite{'s' if len(sent) > 1 else ''} sent to {_join_names(sent)}.")
+    if queued:
+        parts.append(f"Invite{'s' if len(queued) > 1 else ''} queued for {_join_names(queued)}. "
+                     f"They can type invites or join {code}.")
+    if busy:
+        parts.append(f"Couldn't reach {_join_names(busy)}'s Nota just now. Send them the code {code}.")
     if unset:
         verb = "hasn't" if len(unset) == 1 else "haven't"
         parts.append(f"{_join_names(unset)} {verb} set up Nota invites yet. Send them the code {code} instead.")
     if bad:
         parts.append(f"{_join_names(bad)} {'isn' if len(bad) == 1 else 'aren'}'t X handles.")
-    return _res("invited", " ".join(parts), room=code, sent=len(sent))
+    return _res("invited", " ".join(parts), room=code, sent=len(sent), queued=len(queued))
 
 
 def invites(chat: str) -> dict:

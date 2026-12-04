@@ -325,6 +325,18 @@ def test_invite_sent_and_not_set_up_messages(fake):
     assert r["message"] == "Invite sent to @ben. @cy hasn't set up Nota invites yet. Send them the code K7P3 instead."
 
 
+def test_invite_queued_and_busy_give_the_code(fake):
+    join_room(fake)
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "ben", "status": "queued"}, {"handle": "cy", "status": "busy"}],
+                                    "state": state(status="lobby", turn=None)})
+    r = say("invite @ben @cy")
+    assert r["status"] == "invited"
+    assert r["message"] == ("Invite queued for @ben. They can type invites or join K7P3. "
+                            "Couldn't reach @cy's Nota just now. Send them the code K7P3.")
+    assert r["queued"] == 1 and r["sent"] == 0
+
+
 def test_invite_during_a_round_and_rate_limit(fake):
     join_room(fake)
     fake.replies["invite"] = (200, {"ok": True, "status": "game_active", "state": state()})

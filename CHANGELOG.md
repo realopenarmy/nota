@@ -2,6 +2,13 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.9
+
+Invite sent only appears after the friend's Nota received the wake; otherwise the invite is queued and you get the room code.
+
+- **Delivery.** The server waits for the friend's turn-alert webhook to answer with HTTP 2xx before saying the invite was sent. A timeout or error no longer looks like success. The invite is still stored, and they can type `invites` or `join` (or `join CODE`) even if the wake never arrived.
+- **Handle webhook.** Re-claiming a handle without a webhook URL no longer clears a webhook that was already saved for that handle.
+
 ## 2026-12-03.8
 
 In a shared lobby, the host can type vote cancel to close the room; a lone player mid-round can cancel at once.

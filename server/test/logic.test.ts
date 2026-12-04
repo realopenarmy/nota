@@ -3,7 +3,8 @@ import { test } from "node:test";
 import {
   CODE_ALPHABET, checkWord, cleanKey, cleanName, clue, isCode, nextSeat, pickSecret, randomCode,
   uniqueName, validWebhookUrl, votesNeeded, winPoints, lengthBounds, lengthError, parseWordLength,
-  INVITES_PER_ROOM_HOUR, MAX_PENDING_INVITES, addInvite, inviteBudget, normalizeHandle, validOwnerKey,
+  INVITES_PER_ROOM_HOUR, MAX_PENDING_INVITES, addInvite, inviteBudget, inviteResultStatus,
+  nextHandleHook, normalizeHandle, validOwnerKey, webhookOk,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -131,4 +132,29 @@ test("addInvite drops expired, replaces the same room, caps the list", () => {
   assert.deepEqual(list.map((x) => x.room), ["K7P3"]);
   for (let i = 0; i < MAX_PENDING_INVITES + 5; i++) list = addInvite(list, mk("R" + String(i).padStart(3, "0"), 20 + i), 20 + i);
   assert.equal(list.length, MAX_PENDING_INVITES);
+});
+
+test("webhookOk is 2xx only", () => {
+  assert.equal(webhookOk(200), true);
+  assert.equal(webhookOk(204), true);
+  assert.equal(webhookOk(199), false);
+  assert.equal(webhookOk(301), false);
+  assert.equal(webhookOk(404), false);
+  assert.equal(webhookOk(500), false);
+});
+
+test("re-claim with no webhook keeps the stored hook", () => {
+  const hook = { url: "https://hooks.example/x", key: "k" };
+  assert.deepEqual(nextHandleHook(hook, null), hook);
+  assert.deepEqual(nextHandleHook(hook, { url: "https://hooks.example/y", key: "n" }), { url: "https://hooks.example/y", key: "n" });
+  assert.equal(nextHandleHook(null, null), null);
+  assert.deepEqual(nextHandleHook(undefined, hook), hook);
+});
+
+test("invite result: sent only after delivery, queued if stored", () => {
+  assert.equal(inviteResultStatus({ registered: false, stored: false, delivered: false }), "not_set_up");
+  assert.equal(inviteResultStatus({ registered: true, stored: true, delivered: true }), "sent");
+  assert.equal(inviteResultStatus({ registered: true, stored: true, delivered: false }), "queued");
+  assert.equal(inviteResultStatus({ registered: true, stored: false, delivered: false }), "busy");
+  assert.equal(inviteResultStatus({ registered: true, stored: false, delivered: true }), "busy");
 });

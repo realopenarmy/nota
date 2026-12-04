@@ -6,7 +6,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
   parseWordLength, uniqueName, validWebhookUrl, votesNeeded, winPoints,
-  INVITE_TTL_MS, MAX_HANDLES_PER_INVITE, addInvite, inviteBudget, normalizeHandle, validOwnerKey, type Invite,
+  INVITE_TTL_MS, MAX_HANDLES_PER_INVITE, addInvite, inviteBudget, inviteResultStatus, nextHandleHook,
+  normalizeHandle, validOwnerKey, webhookOk, type Invite,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -200,21 +201,23 @@ export class Room extends DurableObject<Env> {
     invited: "You were invited to a shared game",
   };
 
-  private static async post(hook: Hook, event: Record<string, unknown>): Promise<void> {
+  private static async post(hook: Hook, event: Record<string, unknown>, attempts = 2): Promise<boolean> {
     const body = JSON.stringify({
       context: `Nota shared game ${event.room}: ${Room.CONTEXT[event.type as string] ?? event.type}. Pass this whole JSON body to nota event.`,
       nota_event: event,
     });
     const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": String(event.id), "user-agent": "nota-server" };
     if (hook.key) headers.authorization = `Bearer ${hook.key}`;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
-        if (res.status < 500) return;
+        if (webhookOk(res.status)) return true;
+        if (res.status < 500) return false; // 4xx: the hook rejected it; don't retry
       } catch {
-        // network error or timeout: one retry
+        // network error or timeout: retry if attempts remain
       }
     }
+    return false;
   }
 
   private async deliver(out: Outgoing[]): Promise<void> {
@@ -474,7 +477,8 @@ export class Room extends DurableObject<Env> {
     return { http: 200, body: { ok: true, status: "left", room_closed: false } };
   }
 
-  // Any player can invite, in the lobby or between rounds. Each handle gets "sent", "not_set_up" or
+  // Any player can invite, in the lobby or between rounds. Each handle gets "sent" (webhook 2xx),
+  // "queued" (stored, wake failed or no hook), "busy" (inbound flood, not stored), "not_set_up" or
   // "bad_handle"; only the inviter sees that, and the invitee's Nota only learns of rooms it was invited to.
   async invite(token: unknown, handles: unknown): Promise<Reply> {
     const me = await this.auth(token);
@@ -492,14 +496,14 @@ export class Room extends DurableObject<Env> {
     r.invitesSent = [...budget.recent, ...list.map(() => now)];
     await this.save();
     const results: { handle: string; status: string }[] = [];
-    const hooks: { hook: Hook; event: Record<string, unknown> }[] = [];
     for (const h of list) {
       const inv: Invite = { id: `inv-${r.code}-${randHex(5)}`, room: r.code, from: me.name, length: r.wordLength, at: now, exp: now + INVITE_TTL_MS };
       const res = await (this.env.ROOMS.getByName(`@${h}`) as unknown as Room).handleAddInvite(inv);
-      results.push({ handle: h, status: res.registered ? "sent" : "not_set_up" });
-      if (res.hook) hooks.push({ hook: res.hook, event: { v: 1, type: "invited", handle: h, ...inv } });
+      const event = { v: 1, type: "invited", handle: h, ...inv };
+      // Await the wake (one attempt) so "sent" means a 2xx, not merely that the handle is claimed.
+      const delivered = res.hook ? await Room.post(res.hook, event, 1) : false;
+      results.push({ handle: h, status: inviteResultStatus({ registered: res.registered, stored: res.stored, delivered }) });
     }
-    if (hooks.length) this.ctx.waitUntil(Promise.all(hooks.map((x) => Room.post(x.hook, x.event))));
     return this.ok(me, "invited", { results, bad });
   }
 
@@ -527,11 +531,12 @@ export class Room extends DurableObject<Env> {
     const h = await sha256(k);
     const rec = await this.hrec();
     if (rec && rec.keyHash !== h) return err(409, "taken", `@${handle} is already claimed by another Nota.`);
+    const storedHook = rec ? nextHandleHook(rec.hook, hook) : hook;
     const next: HandleRec = rec
-      ? { ...rec, hook, updatedAt: now }
-      : { handle, keyHash: h, hook, invites: [], inbound: [], claimedAt: now, updatedAt: now };
+      ? { ...rec, hook: storedHook, updatedAt: now }
+      : { handle, keyHash: h, hook: storedHook, invites: [], inbound: [], claimedAt: now, updatedAt: now };
     await this.ctx.storage.put("handle", next);
-    return { http: 200, body: { ok: true, status: rec ? "updated" : "claimed", handle, webhook: !!hook } };
+    return { http: 200, body: { ok: true, status: rec ? "updated" : "claimed", handle, webhook: !!storedHook } };
   }
 
   async handleRelease(key: unknown): Promise<Reply> {
@@ -559,9 +564,9 @@ export class Room extends DurableObject<Env> {
   }
 
   /** Called by a room. Stores the invite if the handle is claimed; returns the hook to wake (if any). */
-  async handleAddInvite(inv: Invite): Promise<{ registered: boolean; hook: Hook | null }> {
+  async handleAddInvite(inv: Invite): Promise<{ registered: boolean; stored: boolean; hook: Hook | null }> {
     const rec = await this.hrec();
-    if (!rec) return { registered: false, hook: null };
+    if (!rec) return { registered: false, stored: false, hook: null };
     const now = Date.now();
     const inbound = rec.inbound.filter((t) => now - t < 3600_000);
     const flood = inbound.length >= HANDLE_INBOUND_PER_HOUR;
@@ -569,7 +574,7 @@ export class Room extends DurableObject<Env> {
       inbound.push(now);
       await this.ctx.storage.put("handle", { ...rec, inbound, invites: addInvite(rec.invites, inv, now) });
     }
-    return { registered: true, hook: flood ? null : rec.hook };
+    return { registered: true, stored: !flood, hook: flood ? null : rec.hook };
   }
 
   async testDestroy(): Promise<Reply> {
