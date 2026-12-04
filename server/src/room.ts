@@ -22,8 +22,9 @@ export const DEFAULTS = { turnMs: 5 * 60_000, graceMs: 60_000, idleMs: 24 * 3600
 const RATE_PER_MIN = 30;
 const RECENT_SECRETS = 200;
 const INVITE_WEBHOOK_TIMEOUT_MS = 5000;
-// Turn-alert routines need time to boot, run `nota event`, and post the board. A 5s abort cancels that run.
-const WEBHOOK_TIMEOUT_MS = 20_000;
+// Turn-alert routines need time to boot, run `nota event`, and post the board.
+// A short abort cancels the run (20s still cut off the host's FROGS wake).
+const WEBHOOK_TIMEOUT_MS = 30_000;
 
 type Kind = "probe" | "call";
 interface Hook { url: string; key: string | null }
@@ -223,7 +224,7 @@ export class Room extends DurableObject<Env> {
   }
 
   private async deliver(out: Outgoing[]): Promise<void> {
-    // One 20s attempt: a retry would cut off a routine that was still posting.
+    // One attempt: a retry would cut off a routine that was still posting.
     await Promise.all(out.filter((o) => o.to.hook).map(({ to, event }) => Room.post(to.hook!, event, 1)));
   }
 
@@ -613,6 +614,7 @@ export class Room extends DurableObject<Env> {
       out.push(this.ev("one_minute_left", p, { deadline: g.deadline, skip_at: g.skipAt }));
     }
     await this.save();
-    await this.deliver(out);
+    // Don't await delivery: a 30s webhook would block every other request on this room.
+    this.send(out);
   }
 }

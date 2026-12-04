@@ -150,6 +150,19 @@ def test_unparsed_chat_catches_up_a_missed_board(fake, capsys):
     assert "host calls APPLE: 1–0. Not it." in out["message"]
 
 
+def test_old_membership_without_chat_is_backfilled(fake):
+    join_room(fake)
+    with shared.membership("main") as rec:
+        rec.pop("chat", None)
+    assert shared.current_room("main") == "K7P3"
+    lobby = state(status="lobby", turn=None, length=None)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": lobby})
+    say("lol")
+    with shared.membership("main") as rec:
+        assert rec.get("chat") == "main"
+
+
+
 def test_server_down_is_a_snag_not_a_crash(fake):
     join_room(fake)
 

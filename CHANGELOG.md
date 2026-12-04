@@ -2,6 +2,13 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.11
+
+Turn-alert wakes now have 30 seconds to post the board, and a timer tick no longer blocks the room.
+
+- **Wakes.** The server waits up to 30 seconds for the turn-alert webhook (20 seconds was still not enough for a routine to finish and post). Invites stay a 5-second check.
+- **Timers.** The 1-minute warning and skipped-turn wakes no longer hold the room while the webhook runs, so `board` and guesses are not stuck behind a slow alert.
+
 ## 2026-12-03.10
 
 Turn alerts now have time to post the board in the friend's chat, and a missed wake shows up when they type anything.

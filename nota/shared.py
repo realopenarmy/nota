@@ -527,11 +527,19 @@ def _shown(chat: str) -> str | None:
         return None
 
 
+def _backfill_chat(chat: str) -> None:
+    """Older membership files (before 2026-12-03.10) may lack `chat`; event remapping needs it."""
+    with membership(chat) as rec:
+        if rec.get("room") and not rec.get("chat"):
+            rec["chat"] = chat
+
+
 def with_catch_up(chat: str, res: dict) -> dict:
     """If this chat's room has moved since we last showed it, attach the current board.
     Quiet (ignored) messages become the catch-up; not_your_turn and similar keep their text."""
     if not current_room(chat):
         return res
+    _backfill_chat(chat)
     status = res.get("status")
     if status in ("error", "rate_limited", "left", "room_closed"):
         return res
