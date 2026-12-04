@@ -62,9 +62,16 @@ Get the how-to-play guide as a PDF you can keep. `how to play` does the same.
 You: `guide`  
 Nota: Here's the how-to-play guide.
 
+`report a problem`
+
+Tell Nota something went wrong. `feedback` does the same. Nota drafts a short report, shows it to you, and sends it only after you say yes. Private chats and names stay out unless you paste them in.
+
+You: `report a problem`  
+Nota: I'll draft a short report and show it to you before anything is sent. What went wrong, and when?
+
 A word that is **shorter** than the board gets a clue. A word with **exactly** the board's length is a **call**: if it's the secret you win, if not you just get a clue. Wrong calls cost nothing.
 
-If you type something that isn't a word, Nota says so and nothing is counted. A word longer than the board is rejected too. Chat that isn't a single word is ignored, so talk freely.
+If you type something that isn't a word, Nota says so and nothing is counted. A word longer than the board is rejected too. Chat that isn't a command or a single word is ignored, so talk freely.
 
 ## Reading the board
 

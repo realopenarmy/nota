@@ -277,6 +277,9 @@ def main(argv=None) -> int:
     sp = sub.add_parser("handle", help="register this Nota's owner X handle for direct invites (owner only)")
     sp.add_argument("action", choices=("set", "show", "clear"))
     sp.add_argument("handle", nargs="?")
+    sp = sub.add_parser("setup-status", help="whether turn alerts and invites are set (owner setup)")
+    sp.add_argument("--handle-offer", choices=("asked", "skipped"),
+                    help="record that the owner was asked, or said skip")
     sp = sub.add_parser("server", help="show the shared-game server URL")
     sub.add_parser("version")
     sub.add_parser("warm", help="pre-draw paper backgrounds (install.sh does this)")
@@ -328,6 +331,8 @@ def main(argv=None) -> int:
                 out = shared.show_handle()
         except shared.ServerError:
             out = {"status": "error", "message": "Couldn't reach the Nota server, try again in a moment."}
+    elif a.cmd == "setup-status":
+        out = shared.setup_status(handle_offer=a.handle_offer)
     elif a.cmd == "server":
         out = {"status": "ok", "server": shared.server_url()}
     elif a.cmd == "say":

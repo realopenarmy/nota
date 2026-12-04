@@ -79,7 +79,7 @@ def save_webhook(url: str | None, key: str | None) -> None:
 # this Nota holds, so a claimed handle can't be taken over, and only this Nota can read its invites.
 
 HANDLE_RX = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
-CONFIG_FILES = ("webhook.json", "handle.json")
+CONFIG_FILES = ("webhook.json", "handle.json", "setup.json")
 
 
 def handle_file() -> Path:
@@ -125,6 +125,7 @@ def set_handle(raw: str) -> dict:
     if code >= 400:
         return {"status": "rejected", "message": body.get("message", "The server said no.")}
     _save_handle({"handle": h, "owner_key": key, "server": srv, "seen": (old or {}).get("seen", [])})
+    _mark_handle_offer("set")
     alerts = "" if load_webhook() else " Turn alerts are off, so invites show up when you type invites."
     return {"status": "ok", "handle": f"@{h}", "webhook": bool(load_webhook()),
             "message": f"Invites are on for @{h}. Friends can type invite @{h} in their shared room.{alerts}"}
@@ -145,6 +146,84 @@ def clear_handle() -> dict:
 def show_handle() -> dict:
     d = load_handle()
     return {"status": "ok", "handle": f"@{d['handle']}" if d else None, "webhook": bool(load_webhook())}
+
+
+# ---------- setup status (first conversation + after an update) ----------
+
+HANDLE_PROMPT = "New: friends can invite you by X handle. Tell me your handle to turn it on (or say skip)."
+OFFER_STATES = ("pending", "asked", "skipped", "set")
+
+
+def setup_file() -> Path:
+    return shared_dir() / "setup.json"
+
+
+def load_setup() -> dict:
+    f = setup_file()
+    if not f.exists():
+        return {}
+    try:
+        d = json.loads(f.read_text())
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _save_setup(d: dict) -> None:
+    write_atomic(setup_file(), d)
+    os.chmod(setup_file(), 0o600)
+
+
+def _mark_handle_offer(state: str) -> None:
+    if state not in OFFER_STATES:
+        raise ValueError(state)
+    d = load_setup()
+    d["handle_offer"] = state
+    _save_setup(d)
+
+
+def _version() -> str:
+    return (HOME / "VERSION").read_text().strip()
+
+
+def setup_status(handle_offer: str | None = None) -> dict:
+    """Webhook and handle flags (never the keys), and whether to ask the owner to opt in to invites."""
+    if handle_offer is not None:
+        if handle_offer not in ("asked", "skipped"):
+            return {"status": "rejected", "message": "Use --handle-offer asked or skipped."}
+        _mark_handle_offer(handle_offer)
+    hook = load_webhook()
+    rec = load_handle()
+    offer = "set" if rec else (load_setup().get("handle_offer") or "pending")
+    if offer not in OFFER_STATES:
+        offer = "pending"
+    if rec and load_setup().get("handle_offer") != "set":
+        _mark_handle_offer("set")
+    ask = not rec and offer == "pending"
+    host = None
+    if hook and hook.get("url"):
+        try:
+            host = hook["url"].split("/")[2]
+        except IndexError:
+            host = None
+    parts = ["Turn alerts are on." if hook else "Turn alerts are off."]
+    if rec:
+        parts.append(f"Invites are on for @{rec['handle']}.")
+    else:
+        parts.append("Invites aren't on yet.")
+    return {
+        "status": "ok",
+        "version": _version(),
+        "webhook": bool(hook),
+        "url_host": host,
+        "key": bool(hook and hook.get("key")),
+        "handle": f"@{rec['handle']}" if rec else None,
+        "handle_offer": offer,
+        "ask_handle": ask,
+        "handle_prompt": HANDLE_PROMPT if ask else None,
+        "already_registered": bool(hook or rec),
+        "message": " ".join(parts),
+    }
 
 
 def _refresh_handle_hook() -> bool:

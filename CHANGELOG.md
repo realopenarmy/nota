@@ -2,6 +2,15 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.6
+
+Setup now lives in the repo, existing bots can turn on invites after an update, and you can report a problem from the guide.
+
+- **SETUP.md.** A new Nota's first conversation follows this file (picture, turn alerts, the invite offer, a hello that attaches the guide PDF, never a web link). If turn alerts or a handle are already registered on the box, the new copy notes that and leaves them alone.
+- **After an update.** On the first wake with a new version, if invites aren't on, Nota asks once: "New: friends can invite you by X handle. Tell me your handle to turn it on (or say skip)." It remembers the answer and does not ask again.
+- **setup-status.** `nota setup-status` reports whether the webhook and handle are set (never the keys).
+- **report a problem.** Type `report a problem` or `feedback`. Nota drafts a short report, shows it, and sends it only after you say yes.
+
 ## 2026-12-03.5
 
 Type guide (or how to play) and Nota sends the how-to-play guide as a PDF.

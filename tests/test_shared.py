@@ -415,3 +415,44 @@ def test_guide_in_a_shared_room_still_sends_the_pdf(fake):
     # did not call the server for this
     assert not any("/guide" in c[0] for c in fake.calls)
     assert "guide" in say("rules")["message"]
+
+
+def test_setup_status_reports_webhook_and_handle_and_the_offer(fake, capsys):
+    r = shared.setup_status()
+    assert r["status"] == "ok" and r["version"]
+    assert r["webhook"] is False and r["handle"] is None
+    assert r["ask_handle"] is True
+    assert r["handle_prompt"] == shared.HANDLE_PROMPT
+    assert r["handle_offer"] == "pending"
+    assert r["already_registered"] is False
+    assert "Turn alerts are off." in r["message"]
+    # never leak a key in the default payload
+    assert "owner_key" not in r and r.get("key") is False
+
+    shared.set_webhook(None, "https://example.com/hook", "secret-key-value")
+    r = shared.setup_status()
+    assert r["webhook"] is True and r["url_host"] == "example.com" and r["key"] is True
+    assert "secret-key-value" not in str(r)
+
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    r = shared.setup_status()
+    assert r["handle"] == "@ben" and r["handle_offer"] == "set"
+    assert r["ask_handle"] is False and r["handle_prompt"] is None
+    assert r["already_registered"] is True
+    assert "Invites are on for @ben." in r["message"]
+    blob = str(r)
+    assert "secret-key-value" not in blob and "owner_key" not in blob
+
+    cli.main(["setup-status"])
+    out = capsys.readouterr().out
+    assert '"@ben"' in out and "secret-key-value" not in out
+
+
+def test_setup_status_records_asked_and_skipped(fake):
+    assert shared.setup_status(handle_offer="asked")["handle_offer"] == "asked"
+    r = shared.setup_status()
+    assert r["ask_handle"] is False and r["handle_prompt"] is None and r["handle_offer"] == "asked"
+    r = shared.setup_status(handle_offer="skipped")
+    assert r["handle_offer"] == "skipped" and r["ask_handle"] is False
+    assert shared.setup_status(handle_offer="nope")["status"] == "rejected"

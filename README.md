@@ -5,6 +5,7 @@ A multiplayer hidden-word game played in a chat. Nota hides a real English word 
 Copyright (c) 2026 RealOpenArmy. All rights reserved. Source-available, **non-commercial** license: see `LICENSE`, `TERMS.md` and `NOTICE.md`. "Nota", the logo and the art are not licensed for other products.
 
 - `GUIDE.md`: how to play. In chat, type `guide` (or `how to play`) for the PDF (`Nota-How-to-Play.pdf`).
+- `SETUP.md`: first-conversation steps for a new Nota (the getting-started skill just installs the repo and follows this file).
 - `PLAYBOOK.md`: how the bot runs games (operating manual, kept short).
 - `CHANGELOG.md`, `VERSION`.
 - `server/`: the shared-game server (Cloudflare Worker + Durable Objects), see `server/README.md`.
@@ -35,6 +36,7 @@ Every command prints one JSON line:
 | `nota scores --chat C` | Leaderboard. |
 | `nota rules` / `nota help` | Rules text. |
 | `nota guide` | The how-to-play PDF (`files`). |
+| `nota setup-status [--handle-offer asked|skipped]` | Whether the turn-alert webhook and invite handle are set (never the keys), the playbook version, and `ask_handle` / `handle_prompt` when the owner should be offered invites. `--handle-offer` records that they were asked, or said skip. |
 | `nota event --chat C '<webhook JSON>'` (or `-` for stdin) | Handle a shared-game turn alert. Re-reads the room from the server and returns the message to post, or `ignored` (stale, duplicate, another room, not in a room). |
 | `nota handle set @x` / `show` / `clear` | Opt in to direct invites: claim the owner's X handle on the server for this Nota. A random owner key is made on first use and kept in `state/shared/handle.json` (mode 600); the server stores only its hash, so the first claim wins and only this Nota can update it (e.g. a new webhook), read its invites or release it. `show` never prints the key. |
 | `nota webhook set --url URL [--key KEY]` / `show` / `clear` | This Nota's turn-alert webhook (a routine webhook URL and its sender key; `Bearer ` prefix optional). Stored in `state/shared/webhook.json` (mode 600) and sent only to the server. `show` never prints the key. |

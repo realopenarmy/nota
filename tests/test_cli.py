@@ -148,7 +148,7 @@ def test_cli_subprocess_json_and_images(tmp_path):
 
 def test_no_probe_keyword_in_player_facing_files():
     """Nothing players or the bot read may still tell people to type `probe WORD` (changelog history is exempt)."""
-    for name in ("README.md", "GUIDE.md", "PLAYBOOK.md"):
+    for name in ("README.md", "GUIDE.md", "PLAYBOOK.md", "SETUP.md"):
         text = (ROOT / name).read_text()
         assert "probe WORD" not in text and "call WORD" not in text, name
     from nota import render
@@ -205,3 +205,37 @@ def test_guide_cli_subcommand(capsys):
     assert cli.main(["guide"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "guide" and out["files"][0].endswith("Nota-How-to-Play.pdf")
+
+
+def test_player_facing_files_have_no_owner_contact():
+    """Public files may name the copyright holder and the repo URL, nothing else personal."""
+    allowed = {"realopenarmy"}  # copyright holder + github.com/realopenarmy/nota
+    email = __import__("re").compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+    for name in ("README.md", "GUIDE.md", "PLAYBOOK.md", "SETUP.md", "CHANGELOG.md"):
+        text = (ROOT / name).read_text()
+        found = {m.group(0).lower() for m in email.finditer(text)}
+        # the public feedback form is a docs.google.com URL, not an email; ignore @ in that host if any
+        found = {a for a in found if "docs.google.com" not in a and not a.endswith("@handle")
+                 and a.split("@")[0] not in {"ben", "cy", "ana", "you", "name", "x", "their"}
+                 and a not in {"invite @handle", "invite @name"}}
+        # @ben etc in prose aren't emails; filter obvious non-emails (no dot in domain already handled)
+        leaked = {a for a in found if a.split("@")[1] not in allowed and "." in a.split("@")[1]}
+        assert not leaked, f"{name}: {leaked}"
+
+
+def test_setup_md_covers_first_conversation_and_avoids_a_web_guide_link():
+    text = (ROOT / "SETUP.md").read_text()
+    assert "nota setup-status" in text
+    assert "Want friends to invite you by your X handle?" in text
+    assert "Nota-How-to-Play.pdf" in text
+    assert "Type guide any time to get it again." in text
+    assert "another Nota may be using this same folder" in text
+    assert "github.com/realopenarmy/nota/blob" not in text
+    assert "report a problem" in text
+    assert "images and then every file in files" in text
+
+
+def test_guide_has_report_a_problem_example():
+    text = (ROOT / "GUIDE.md").read_text()
+    assert "`report a problem`" in text
+    assert "I'll draft a short report and show it to you before anything is sent." in text
