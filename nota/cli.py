@@ -27,6 +27,7 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
+    (re.compile(r"^\s*cancel\s*[.!]*\s*$", re.I), "cancel"),
     (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board"),
     (re.compile(r"^\s*(scores?|leaderboard)\s*[?.!]*\s*$", re.I), "scores"),
     (re.compile(r"^\s*(rules|help)\s*[?.!]*\s*$", re.I), "rules"),
@@ -66,9 +67,9 @@ def now_ts(arg: float | None) -> float:
     return float(env) if env else time.time()
 
 
-SHARED_ONLY = ("start", "leave")
+SHARED_ONLY = ("start", "leave", "cancel")
 # words that are also commands in a shared room; in solo play they stay plain guesses
-COMMAND_WORDS = {"start": "START", "leave": "LEAVE"}
+COMMAND_WORDS = {"start": "START", "leave": "LEAVE", "cancel": "CANCEL"}
 
 
 def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dict:
@@ -91,7 +92,7 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         room = shared.current_room(chat)
         return {"status": "in_room", "renders": [],
                 "message": f"You're in shared game {room}. Type start for a new round (host), or leave to play solo here."}
-    if cmd == "vote":
+    if cmd in ("vote", "cancel"):
         return shared.vote(chat)
     if cmd == "board":
         return shared.status(chat)

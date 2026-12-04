@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.8
+
+In a shared lobby, the host can type vote cancel to close the room; a lone player mid-round can cancel at once.
+
+- **Closing a room.** In the lobby or after a round, the host types `vote cancel` (or `cancel`) to close the room for everyone. Anyone else who types it just leaves, so they don't end the room for the others. The reply is "Room CODE is closed. Type new game to play solo, or new shared game."
+- **One player mid-round.** `vote cancel` shows the word and closes the room immediately.
+- **Two or more mid-round.** Majority voting is unchanged: more than half of the players ends the round, the host can type `start` again, and a later `vote cancel` closes the room.
+
 ## 2026-12-03.7
 
 Vote cancel in a shared room no longer crashes when no round is in play.

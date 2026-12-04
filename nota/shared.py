@@ -469,6 +469,22 @@ def _state_res(status: str, st: dict, message: str) -> dict:
 
 GONE = ("no_room", "bad_token")
 
+CLOSED_HINT = "Type new game to play solo, or new shared game."
+
+
+def _closed_text(code: str | None, word: str | None = None) -> str:
+    room = f"Room {code}" if code else "The room"
+    if word:
+        return f"The word was {word}. {room} is closed. {CLOSED_HINT}"
+    return f"{room} is closed. {CLOSED_HINT}"
+
+
+def _clear_room(chat: str) -> str | None:
+    with membership(chat) as rec:
+        code = rec.get("room")
+        rec.clear()
+        return code
+
 
 def _gone(rec: dict, payload: dict) -> dict:
     code = rec.get("room")
@@ -615,14 +631,26 @@ def vote(chat: str) -> dict:
     rec, body, alt = _act(chat, "vote")
     if body is None:
         return alt
-    st = body["state"]
     s = body["status"]
-    if s == "no_game":
-        return _res("no_game", _status_text(st))
+    if s == "room_closed":
+        _clear_room(chat)
+        last = body.get("last") or {}
+        word = body.get("word") or last.get("word")
+        st = {"code": body.get("code") or rec.get("room"), "status": "over", "last": last, "players": [], "host": None}
+        renders = _over_renders(st) if word else []
+        return _res("room_closed", _closed_text(st["code"], word), renders, room=st["code"])
+    if s == "left":
+        code = _clear_room(chat) or rec.get("room")
+        return _res("left", f"You left shared game {code}. {CLOSED_HINT}")
+    st = body["state"]
     if s == "vote_recorded":
         lead = f"{st['you']} already voted" if body.get("already") else f"{st['you']} votes to cancel"
         return _res("vote_recorded", f"{lead}: {body['votes']} of {body['needed']} needed ({_plural(body['players'], 'player')}).")
-    return _state_res("cancelled", st, _over_text(st))
+    if s == "cancelled":
+        return _state_res("cancelled", st, _over_text(st))
+    if s == "no_game":
+        return _res("no_game", _status_text(st))
+    return _res("rejected", body.get("message", "The server said no."))
 
 
 def leave(chat: str) -> dict:
@@ -775,7 +803,7 @@ def _invite_event(chat: str, ev: dict) -> dict:
 # ---------- webhook events ----------
 
 EVENT_TYPES = {"your_turn", "one_minute_left", "turn_skipped", "game_over", "game_started", "player_joined",
-               "player_left", "invited"}
+               "player_left", "invited", "room_closed"}
 
 
 def _parse_event(raw: str) -> dict | None:
@@ -791,6 +819,19 @@ def _parse_event(raw: str) -> dict | None:
     return ev
 
 
+def _room_closed_event(chat: str, ev: dict) -> dict:
+    code = str(ev.get("room") or "").upper()
+    with membership(chat) as rec:
+        if rec.get("room") != code:
+            return _res("ignored", "")
+        seen = rec.setdefault("seen", [])
+        if ev["id"] in seen:
+            return _res("ignored", "", duplicate=True)
+        rec.clear()
+    word = ev.get("word")
+    return _res("room_closed", _closed_text(code, word if isinstance(word, str) else None), room=code)
+
+
 def event(chat: str, raw: str) -> dict:
     """Handle a webhook wake. The payload only says *what* happened; the text and board always come
     from a fresh, authenticated read of the room, so a forged payload can't make Nota post anything new."""
@@ -799,6 +840,8 @@ def event(chat: str, raw: str) -> dict:
         return _res("ignored", "")
     if ev["type"] == "invited":
         return _invite_event(chat, ev)
+    if ev["type"] == "room_closed":
+        return _room_closed_event(chat, ev)
     with membership(chat) as rec:
         if rec.get("room") != str(ev["room"]).upper():
             return _res("ignored", "")
@@ -849,5 +892,5 @@ SHARED_RULES = """Shared games
 2. The host types start (or start 5, any length from 3 to 10, for that length this round and later). Turns go in join order, host first. After a round ends, the host types start again.
 3. On your turn, type any real word up to the board's length for a clue A\u2013B (A = letters in common, B = of those, in the same slot). A word of the full length is your call and ends your turn. First right call wins (3 per letter + 10).
 4. Each turn is 5 minutes. Then a 1-minute warning, then the turn passes.
-5. vote cancel: more than half of the players ends the round and shows the word. The host types start for another round (or start 5 for a 5-letter word). Friends can still join with join CODE.
+5. vote cancel (or cancel): in the lobby or after a round, the host closes the room for everyone; anyone else just leaves. Mid-round with one player, the word is shown and the room closes. Mid-round with two or more, more than half of the players ends the round and shows the word. The host types start for another round (or start 5 for a 5-letter word). Friends can still join with join CODE until the room is closed.
 Also: board, scores, leave, guide."""

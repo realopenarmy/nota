@@ -458,38 +458,85 @@ def test_setup_status_records_asked_and_skipped(fake):
     assert shared.setup_status(handle_offer="nope")["status"] == "rejected"
 
 
-def test_vote_in_a_shared_room_never_references_bare(fake):
-    """vote() used to copy guess()'s `bare` check and crash with NameError."""
+def test_parse_cancel_is_a_shared_command_but_a_solo_word():
+    assert cli.parse("cancel") == ("cancel", None)
+    assert cli.parse("Cancel!") == ("cancel", None)
+    assert cli.parse("vote cancel") == ("vote", None)
+    # outside a room, cancel is the word CANCEL (solo play unchanged)
+    cli.run("new", "main", "Ana", secret="CANCEL")
+    r = say("cancel")
+    assert r["status"] == "won" and r["word"] == "CANCEL"
+
+
+def test_vote_cancel_closes_a_lobby_or_over_room_for_the_host(fake):
     join_room(fake)
-    lobby = state(status="lobby", turn=None, length=None, you="Ana", host="Ana")
-    # lobby (no game, not over): an explicit vote must reply, not go quiet or crash
-    fake.replies["vote"] = (200, {"ok": True, "status": "no_game", "state": lobby})
-    for text in ("vote cancel", "Vote cancel", "vote", "vote new"):
-        if cli.parse(text) is None or cli.parse(text)[0] != "vote":
-            assert text == "vote new" and cli.parse(text) is None
-            continue
+    fake.replies["vote"] = (200, {"ok": True, "status": "room_closed", "code": "K7P3", "closed_by": "Ana"})
+    for text in ("vote cancel", "Vote cancel", "cancel"):
+        # re-join after each close
+        if shared.current_room("main") != "K7P3":
+            join_room(fake)
         r = say(text)
-        assert r["status"] == "no_game", (text, r)
-        assert "Room K7P3" in r["message"]
+        assert r["status"] == "room_closed", (text, r)
+        assert r["message"] == "Room K7P3 is closed. Type new game to play solo, or new shared game."
+        assert not r["images"]
+        assert shared.current_room("main") is None
         assert fake.calls[-1][0] == "/rooms/K7P3/vote"
 
-    # active game: first vote is recorded
+    join_room(fake)
+    last = {"status": "cancelled", "word": "STONE", "votes": 2, "players": 2, "guesses": 3,
+            "round": 1, "endedAt": 1}
+    fake.replies["vote"] = (200, {"ok": True, "status": "room_closed", "code": "K7P3",
+                                  "closed_by": "Ana", "word": "STONE", "last": last})
+    r = say("vote cancel")
+    assert r["status"] == "room_closed"
+    assert r["message"] == "The word was STONE. Room K7P3 is closed. Type new game to play solo, or new shared game."
+    assert shared.current_room("main") is None
+
+
+def test_non_host_vote_in_lobby_leaves_instead_of_closing(fake):
+    join_room(fake)
+    fake.replies["vote"] = (200, {"ok": True, "status": "left", "room_closed": False})
+    r = say("vote cancel")
+    assert r["status"] == "left"
+    assert "You left shared game K7P3" in r["message"]
+    assert shared.current_room("main") is None
+    assert fake.calls[-1][0] == "/rooms/K7P3/vote"
+
+
+def test_vote_mid_round_one_player_closes_the_room(fake):
+    join_room(fake)
+    last = {"status": "cancelled", "word": "PLANT", "votes": 1, "players": 1, "guesses": 2,
+            "round": 1, "endedAt": 1}
+    fake.replies["vote"] = (200, {"ok": True, "status": "room_closed", "code": "K7P3",
+                                  "closed_by": "Ana", "word": "PLANT", "last": last})
+    r = say("vote cancel")
+    assert r["status"] == "room_closed"
+    assert r["message"].startswith("The word was PLANT. Room K7P3 is closed.")
+    assert shared.current_room("main") is None
+
+
+def test_vote_mid_round_with_two_or_more_is_still_majority(fake):
+    join_room(fake)
     fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2,
                                   "players": 2, "already": False, "state": state()})
     r = say("vote cancel")
     assert r["status"] == "vote_recorded" and "1 of 2" in r["message"]
-
-    # passing vote ends the round
+    assert shared.current_room("main") == "K7P3"
     last = {"status": "cancelled", "word": "STONE", "votes": 2, "players": 2, "guesses": 3,
             "round": 1, "endedAt": 1}
     over = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
     fake.replies["vote"] = (200, {"ok": True, "status": "cancelled", "state": over})
     r = say("vote cancel")
     assert r["status"] == "cancelled" and "STONE" in r["message"]
+    assert shared.current_room("main") == "K7P3"  # room stays open after a majority cancel
 
-    # vote after the round is over: status text, no crash
-    fake.replies["vote"] = (200, {"ok": True, "status": "no_game", "state": over})
-    r = say("vote cancel")
-    assert r["status"] == "no_game" and "STONE" in r["message"]
-    r = say("vote")
-    assert r["status"] == "no_game" and "The word was STONE" in r["message"]
+
+def test_room_closed_event_clears_membership(fake):
+    join_room(fake)
+    body = {"context": "x", "nota_event": {"v": 1, "id": "A79X-1", "type": "room_closed",
+                                          "room": "K7P3", "closed_by": "Ana"}}
+    r = shared.event("main", __import__("json").dumps(body))
+    assert r["status"] == "room_closed"
+    assert r["message"] == "Room K7P3 is closed. Type new game to play solo, or new shared game."
+    assert shared.current_room("main") is None
+    assert shared.event("main", __import__("json").dumps(body))["status"] == "ignored"

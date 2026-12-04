@@ -196,6 +196,7 @@ export class Room extends DurableObject<Env> {
     game_started: "The game has started",
     player_joined: "A player joined",
     player_left: "A player left",
+    room_closed: "The room was closed",
     invited: "You were invited to a shared game",
   };
 
@@ -404,12 +405,31 @@ export class Room extends DurableObject<Env> {
     return this.ok(me, "probed", { word, a, b });
   }
 
+  /** Host closes the room for everyone. Callers must already be authenticated. */
+  private async closeRoom(me: Player, extra: Record<string, unknown> = {}): Promise<Reply> {
+    const r = this.room!;
+    const code = r.code;
+    const out = this.others(me).map((p) => this.ev("room_closed", p, { closed_by: me.name, code, ...extra }));
+    await this.destroy();
+    this.send(out);
+    return { http: 200, body: { ok: true, status: "room_closed", code, closed_by: me.name, ...extra } };
+  }
+
   async vote(token: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
     const r = this.room!;
     const g = r.game;
-    if (r.status !== "active" || !g) { await this.save(); return this.ok(me, "no_game"); }
+    // Lobby or after a round: the host closes the room; anyone else just leaves.
+    if (r.status !== "active" || !g) {
+      if (r.host !== me.id) return this.leave(token);
+      return this.closeRoom(me);
+    }
+    // Mid-round with only one player: cancel at once and close the room.
+    if (r.players.length < 2) {
+      this.finish("cancelled", null, 0, Date.now());
+      return this.closeRoom(me, { word: g.secret, last: r.last });
+    }
     const already = g.votes.includes(me.id);
     if (!already) g.votes.push(me.id);
     const needed = votesNeeded(r.players.length);

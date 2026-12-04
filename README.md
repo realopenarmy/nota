@@ -54,11 +54,11 @@ What `say` does with a message:
 - `new game` (or `new game 5`, 3 to 10 letters), `vote cancel`, `board`, `scores`, `rules`, `help`, `guide` (or `how to play`): that command. `guide` attaches `Nota-How-to-Play.pdf` in `files` (not `images`). After a win or cancel nothing restarts by itself; type `new game`.
 - `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` (or `start 5`) and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
 - `invite @ben` (up to 5 handles, each with `@`; any player, in the lobby or between rounds), `invites` (pending invites to this Nota's handle), and plain `join` (accepts the newest invite; with no invite waiting it is still a guess during a solo game, and inside a room it stays a word).
-- While the chat is in a shared room, words, `vote cancel`, `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched.
+- While the chat is in a shared room, words, `vote cancel` (or `cancel`), `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched. In the lobby or after a round, the host's `vote cancel` closes the room; anyone else just leaves. Mid-round with one player, cancel closes the room at once; with two or more, majority voting is unchanged.
 - One word, with or without trailing `.!?,`: a guess. An old `probe` or `call` prefix before the word is still accepted.
 - Anything else, or a lone word when no game is running, or lone chatter that is not a word (`lol`, `hahaha`): `ignored`.
 
-Shared statuses: `shared_created`, `shared_joined`, `invited`, `invites`, `no_invites`, `in_room`, `started`, `game_active`, `probed`, `wrong_call`, `won`, `not_your_turn`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `left`, `room_closed`, `rate_limited`, `error` (server unreachable); events: `your_turn`, `one_minute_left`, `turn_skipped`, `game_over`, `game_started`, `player_joined`, `player_left`, `invited`.
+Shared statuses: `shared_created`, `shared_joined`, `invited`, `invites`, `no_invites`, `in_room`, `room_closed`, `started`, `game_active`, `probed`, `wrong_call`, `won`, `not_your_turn`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `left`, `room_closed`, `rate_limited`, `error` (server unreachable); events: `your_turn`, `one_minute_left`, `turn_skipped`, `game_over`, `game_started`, `player_joined`, `player_left`, `invited`, `room_closed`.
 
 Statuses: `started`, `game_active`, `probed` (clue), `wrong_call`, `won`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `rules`, `guide`, `no_game`, `ignored`.
 

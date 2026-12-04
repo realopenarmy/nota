@@ -16,7 +16,7 @@ about 350 KB gzipped, the free limit is 3 MB) and checked with a substring searc
 | `/rooms/{code}/join` | `name`, `webhook?`, `key?` | `token`, `state` (name made unique: "Ana 2") |
 | `/rooms/{code}/state` | `token` | `state` |
 | `/rooms/{code}/guess` | `token`, `word` | `probed`, `wrong_call` (turn passes), `won`, `repeat`, `rejected`, `not_your_turn`, `no_game` |
-| `/rooms/{code}/vote` | `token` | `vote_recorded` or `cancelled` (more than half of the players) |
+| `/rooms/{code}/vote` | `token` | mid-round, 2+ players: `vote_recorded` or `cancelled` (more than half). Mid-round, 1 player, or the host in lobby/`over`: `room_closed` (others get a `room_closed` event). A non-host in lobby/`over`: same as `leave`. |
 | `/rooms/{code}/leave` | `token` | `left` (room deleted when the last player leaves) |
 | `/rooms/{code}/webhook` | `token`, `webhook?`, `key?` | update or clear this player's alert target |
 | `/rooms/{code}/start` | `token`, `length?` | host only, 2 to 8 players; `length` (3 to 10) sets this and later rounds |
@@ -42,7 +42,7 @@ Webhook events (POST to the player's own URL, `Authorization: Bearer <key>` when
 `Idempotency-Key: <event id>`, 5 s timeout, one retry):
 `{"context": "Nota shared game K7P3: your turn. ...", "nota_event": {"v": 1, "id", "type", "room", "round", "player", "at", ...}}`
 with `type` one of `your_turn` (+`deadline`, `skip_at`, `after_skip`), `one_minute_left`, `turn_skipped` (+`next`),
-`game_over` (+`status`, `winner`, `word`, `points`), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`),
+`game_over` (+`status`, `winner`, `word`, `points`), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`), `room_closed` (+`closed_by`, `word?`),
 and `invited` (to a handle's webhook: `id`, `room`, `from`, `length`, `handle`, `exp`; the Nota re-checks it with its key).
 A player's own action never wakes their own Nota.
 
