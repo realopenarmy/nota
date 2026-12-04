@@ -241,8 +241,21 @@ RULES_TEXT = """Nota rules
 4. A word of the full length is a call. Wrong calls just get a clue. First right call wins.
 5. Points for the winner: 3 per letter + 10.
 6. vote cancel: if more than half of the active players (played in the last 10 min) vote, the word is shown. Type new game to play again.
-Also: board, scores, rules."""
+Also: board, scores, rules, guide."""
 
 
 def rules_text() -> dict:
     return {"status": "rules", "message": RULES_TEXT, "renders": []}
+
+
+GUIDE_MESSAGE = "Here's the how-to-play guide."
+GUIDE_MISSING = "The guide isn't on this box. Type rules for a short version."
+
+
+def guide() -> dict:
+    """The player-facing PDF, attached as a file (not an image)."""
+    from .paths import HOME
+    pdf = HOME / "Nota-How-to-Play.pdf"
+    if not pdf.is_file():
+        return {"status": "error", "message": GUIDE_MISSING, "renders": [], "files": []}
+    return {"status": "guide", "message": GUIDE_MESSAGE, "renders": [], "files": [str(pdf.resolve())]}

@@ -4,7 +4,7 @@ A multiplayer hidden-word game played in a chat. Nota hides a real English word 
 
 Copyright (c) 2026 RealOpenArmy. All rights reserved. Source-available, **non-commercial** license: see `LICENSE`, `TERMS.md` and `NOTICE.md`. "Nota", the logo and the art are not licensed for other products.
 
-- `GUIDE.md`: how to play.
+- `GUIDE.md`: how to play. In chat, type `guide` (or `how to play`) for the PDF (`Nota-How-to-Play.pdf`).
 - `PLAYBOOK.md`: how the bot runs games (operating manual, kept short).
 - `CHANGELOG.md`, `VERSION`.
 - `server/`: the shared-game server (Cloudflare Worker + Durable Objects), see `server/README.md`.
@@ -34,6 +34,7 @@ Every command prints one JSON line:
 | `nota board --chat C` | Current board. |
 | `nota scores --chat C` | Leaderboard. |
 | `nota rules` / `nota help` | Rules text. |
+| `nota guide` | The how-to-play PDF (`files`). |
 | `nota event --chat C '<webhook JSON>'` (or `-` for stdin) | Handle a shared-game turn alert. Re-reads the room from the server and returns the message to post, or `ignored` (stale, duplicate, another room, not in a room). |
 | `nota handle set @x` / `show` / `clear` | Opt in to direct invites: claim the owner's X handle on the server for this Nota. A random owner key is made on first use and kept in `state/shared/handle.json` (mode 600); the server stores only its hash, so the first claim wins and only this Nota can update it (e.g. a new webhook), read its invites or release it. `show` never prints the key. |
 | `nota webhook set --url URL [--key KEY]` / `show` / `clear` | This Nota's turn-alert webhook (a routine webhook URL and its sender key; `Bearer ` prefix optional). Stored in `state/shared/webhook.json` (mode 600) and sent only to the server. `show` never prints the key. |
@@ -48,7 +49,7 @@ Every command prints one JSON line:
 
 What `say` does with a message:
 
-- `new game` (or `new game 5`, 3 to 10 letters), `vote cancel`, `board`, `scores`, `rules`, `help`: that command. After a win or cancel nothing restarts by itself; type `new game`.
+- `new game` (or `new game 5`, 3 to 10 letters), `vote cancel`, `board`, `scores`, `rules`, `help`, `guide` (or `how to play`): that command. `guide` attaches `Nota-How-to-Play.pdf` in `files` (not `images`). After a win or cancel nothing restarts by itself; type `new game`.
 - `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` (or `start 5`) and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
 - `invite @ben` (up to 5 handles, each with `@`; any player, in the lobby or between rounds), `invites` (pending invites to this Nota's handle), and plain `join` (accepts the newest invite; with no invite waiting it is still a guess during a solo game, and inside a room it stays a word).
 - While the chat is in a shared room, words, `vote cancel`, `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched.
@@ -57,7 +58,7 @@ What `say` does with a message:
 
 Shared statuses: `shared_created`, `shared_joined`, `invited`, `invites`, `no_invites`, `in_room`, `started`, `game_active`, `probed`, `wrong_call`, `won`, `not_your_turn`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `left`, `room_closed`, `rate_limited`, `error` (server unreachable); events: `your_turn`, `one_minute_left`, `turn_skipped`, `game_over`, `game_started`, `player_joined`, `player_left`, `invited`.
 
-Statuses: `started`, `game_active`, `probed` (clue), `wrong_call`, `won`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `rules`, `no_game`, `ignored`.
+Statuses: `started`, `game_active`, `probed` (clue), `wrong_call`, `won`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `rules`, `guide`, `no_game`, `ignored`.
 
 Extra fields: `a`, `b` (clue), `length`, `word` + `winner` + `points` (on `won`), `word` + `votes` + `needed` + `active` (votes), `leaderboard`.
 

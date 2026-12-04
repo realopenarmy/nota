@@ -2,6 +2,13 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-03.5
+
+Type guide (or how to play) and Nota sends the how-to-play guide as a PDF.
+
+- **guide.** `guide` or `how to play` returns a short message and attaches `Nota-How-to-Play.pdf` in `files` (the pictures stay in `images`). `rules` mentions it. Works in a solo game and in a shared room.
+- The PDF lives in the repo, so a new Nota can send it without fetching a web page.
+
 ## 2026-12-03.4
 
 You can invite friends to a shared game by their X handle: type invite @ben in your room, and they type join.

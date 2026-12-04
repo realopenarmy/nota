@@ -23,6 +23,12 @@ def test_parse():
     assert parse("vote cancel") == ("vote", None)
     assert parse("scores") == ("scores", None)
     assert parse("rules") == ("rules", None) and parse("help") == ("rules", None)
+    assert parse("guide") == ("guide", None)
+    assert parse("Guide!") == ("guide", None)
+    assert parse("how to play") == ("guide", None)
+    assert parse("How-to-play?") == ("guide", None)
+    assert parse("the guide") is None
+    assert parse("guidebook") == ("bare", "guidebook")
     # a lone word is a (bare) guess, punctuation and case don't matter
     assert parse("stone") == ("bare", "stone")
     assert parse("  Stone?! ") == ("bare", "Stone")
@@ -166,3 +172,36 @@ def test_say_new_game_rejects_bad_length():
     assert r["status"] == "rejected" and "3 to 10" in r["message"] and not r["image"]
     r = say("len", "@a", "new game 3", 2)
     assert r["status"] == "started" and r["length"] == 3
+
+
+def test_guide_attaches_the_pdf_not_an_image():
+    r = say("g", "@a", "guide", 1)
+    pdf = ROOT / "Nota-How-to-Play.pdf"
+    assert r["status"] == "guide"
+    assert r["message"] == "Here's the how-to-play guide."
+    assert r["images"] == [] and r["image"] is None
+    assert r["files"] == [str(pdf.resolve())]
+    data = pdf.read_bytes()
+    assert data.startswith(b"%PDF") and len(data) > 10_000
+    r2 = say("g", "@a", "how to play", 2)
+    assert r2["status"] == "guide" and r2["files"] == r["files"]
+
+
+def test_guide_is_a_command_during_a_game():
+    cli.run("new", "g2", "@a", secret="PLANT")
+    r = say("g2", "@a", "guide", 1)
+    assert r["status"] == "guide" and r["files"]
+    r = say("g2", "@a", "plant", 2)
+    assert r["status"] == "won"
+
+
+def test_rules_mentions_guide():
+    r = say("r", "@a", "rules", 1)
+    assert r["status"] == "rules" and "guide" in r["message"]
+    assert "Also: board, scores, rules, guide." in r["message"]
+
+
+def test_guide_cli_subcommand(capsys):
+    assert cli.main(["guide"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "guide" and out["files"][0].endswith("Nota-How-to-Play.pdf")

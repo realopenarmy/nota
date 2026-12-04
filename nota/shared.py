@@ -773,4 +773,4 @@ SHARED_RULES = """Shared games
 3. On your turn, type any real word up to the board's length for a clue A\u2013B (A = letters in common, B = of those, in the same slot). A word of the full length is your call and ends your turn. First right call wins (3 per letter + 10).
 4. Each turn is 5 minutes. Then a 1-minute warning, then the turn passes.
 5. vote cancel: more than half of the players ends the round and shows the word. The host types start for another round (or start 5 for a 5-letter word). Friends can still join with join CODE.
-Also: board, scores, leave."""
+Also: board, scores, leave, guide."""

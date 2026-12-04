@@ -1,5 +1,5 @@
 """nota CLI. Every command prints one JSON object:
-{"status", "message", "image", "images", ...}. Post `message` with `images` (in order)."""
+{"status", "message", "image", "images", "files", ...}. Post `message` with `images` then `files` (in order)."""
 from __future__ import annotations
 
 import argparse
@@ -30,6 +30,7 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board"),
     (re.compile(r"^\s*(scores?|leaderboard)\s*[?.!]*\s*$", re.I), "scores"),
     (re.compile(r"^\s*(rules|help)\s*[?.!]*\s*$", re.I), "rules"),
+    (re.compile(r"^\s*(?:guide|how[\s-]+to[\s-]+play)\s*[?.!]*\s*$", re.I), "guide"),
 ]
 # old "probe WORD" / "call WORD" still work, silently
 PREFIXED = re.compile(r"^\s*(?:probe|call)\s+([A-Za-z]+)\s*[.!?]*\s*$", re.I)
@@ -98,6 +99,8 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return shared.scores(chat)
     if cmd in ("rules", "help"):
         return {"status": "rules", "message": shared.SHARED_RULES, "renders": []}
+    if cmd == "guide":
+        return game.guide()
     if cmd in ("bare", "guess"):
         w = word or ""
         if cmd == "bare" and not rules.is_word(w) and w.lower() in CHATTER:
@@ -124,15 +127,19 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
         images = [str(render.render(key, spec)) for spec in specs]
     else:
         images = []
-    out = {k: v for k, v in res.items() if k != "renders"}
+    files = [str(f) for f in (res.get("files") or [])]
+    out = {k: v for k, v in res.items() if k not in ("renders", "files")}
     out["command"] = cmd
     out["images"] = images
     out["image"] = images[0] if images else None
+    out["files"] = files
     return out
 
 
 def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: float | None = None,
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
+    if cmd == "guide":
+        return finish(game.guide(), chat, "guide")
     in_room = shared.current_room(chat) is not None
     if cmd == "join_invite":
         if in_room:
@@ -175,7 +182,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             res = {"status": "error", "renders": [],
                    "message": "Nota hit a snag reaching the shared-game server, try again in a moment."}
         if res.get("status") == "ignored":
-            return {"status": "ignored", "message": "", "images": [], "image": None, "command": cmd}
+            return {"status": "ignored", "message": "", "images": [], "image": None, "files": [], "command": cmd}
         if msg_id and res.get("status") != "error":
             shared.seen_put(chat, msg_id, res)
         return finish(res, chat, cmd)
@@ -194,14 +201,14 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                 if cmd == "bare":
                     chatter = not rules.is_word(word or "") and (word or "").lower() in CHATTER
                     if chatter:
-                        return {"status": "ignored", "message": "", "images": [], "image": None}
+                        return {"status": "ignored", "message": "", "images": [], "image": None, "files": []}
                     if not game.active_game(st):
                         if st.get("game") or st.get("history"):
                             res = game.no_game()
                             if msg_id:
                                 seen[msg_id] = res
                             return finish(res, chat, "bare")
-                        return {"status": "ignored", "message": "", "images": [], "image": None}
+                        return {"status": "ignored", "message": "", "images": [], "image": None, "files": []}
                     cmd = "guess"
                 if cmd in ("new", "guess", "vote", "bare") and not player:
                     raise SystemExit(f"--player is required for {cmd}")
@@ -254,6 +261,7 @@ def main(argv=None) -> int:
         common(sub.add_parser(name), need_player=False)
     sub.add_parser("rules")
     sub.add_parser("help")
+    sub.add_parser("guide", help="the how-to-play PDF")
     sp = sub.add_parser("say", help="route a raw chat message; status 'ignored' if not a command")
     common(sp)
     sp.add_argument("text")
@@ -285,13 +293,15 @@ def main(argv=None) -> int:
         out = {"status": "ok", "image": str(render.render_avatar(Path(a.out)))}
     elif a.cmd in ("rules", "help"):
         out = run("rules", "-", None)
+    elif a.cmd == "guide":
+        out = run("guide", "-", None)
     elif a.cmd == "event":
         try:
             res = shared.event(a.chat, sys.stdin.read() if a.payload == "-" else a.payload)
         except shared.ServerError:
             res = {"status": "ignored", "message": "", "renders": [], "error": "server unreachable"}
         out = finish(res, a.chat, "event") if res["status"] != "ignored" else {
-            "status": "ignored", "message": "", "images": [], "image": None, **{k: v for k, v in res.items() if k not in ("status", "message", "renders")}}
+            "status": "ignored", "message": "", "images": [], "image": None, "files": [], **{k: v for k, v in res.items() if k not in ("status", "message", "renders")}}
     elif a.cmd == "webhook":
         if a.action == "set":
             if not a.url:
@@ -323,7 +333,7 @@ def main(argv=None) -> int:
     elif a.cmd == "say":
         parsed = parse(a.text)
         if not parsed:
-            out = {"status": "ignored", "message": "", "images": [], "image": None}
+            out = {"status": "ignored", "message": "", "images": [], "image": None, "files": []}
         else:
             cmd, word = parsed
             out = run(cmd, a.chat, a.player, word, a.now, a.msg)

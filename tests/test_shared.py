@@ -403,3 +403,15 @@ def test_invites_lists_pending(fake):
     assert r["status"] == "invites"
     assert "1. Ana \u00b7 room K7P3 \u00b7 5 letters" in r["message"]
     assert "2. Cy \u00b7 room ABCD \u00b7 random length" in r["message"]
+
+
+def test_guide_in_a_shared_room_still_sends_the_pdf(fake):
+    join_room(fake)
+    r = say("guide")
+    assert r["status"] == "guide"
+    assert r["message"] == "Here's the how-to-play guide."
+    assert r["files"] and r["files"][0].endswith("Nota-How-to-Play.pdf")
+    assert not r["images"]
+    # did not call the server for this
+    assert not any("/guide" in c[0] for c in fake.calls)
+    assert "guide" in say("rules")["message"]

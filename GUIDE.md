@@ -55,6 +55,13 @@ The rules in short.
 You: `rules`  
 Nota: Nota rules / 1. new game: Nota hides a real word. The board shows one slot per letter. …
 
+`guide`
+
+Get the how-to-play guide as a PDF you can keep. `how to play` does the same.
+
+You: `guide`  
+Nota: Here's the how-to-play guide.
+
 A word that is **shorter** than the board gets a clue. A word with **exactly** the board's length is a **call**: if it's the secret you win, if not you just get a clue. Wrong calls cost nothing.
 
 If you type something that isn't a word, Nota says so and nothing is counted. A word longer than the board is rejected too. Chat that isn't a single word is ignored, so talk freely.
