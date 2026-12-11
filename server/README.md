@@ -20,9 +20,9 @@ about 350 KB gzipped, the free limit is 3 MB) and checked with a substring searc
 | `/rooms/{code}/leave` | `token` | `left` (room deleted when the last player leaves) |
 | `/rooms/{code}/webhook` | `token`, `webhook?`, `key?` | update or clear this player's alert target |
 | `/rooms/{code}/start` | `token`, `length?` | host only, 2 to 8 players; `length` (3 to 10) sets this and later rounds |
-| `/rooms/{code}/invite` | `token`, `handles` (up to 5) | any player, lobby or between rounds; `results`: each handle `sent` or `not_set_up`; `game_active`, `full`, 429 `invite_limit` (10 per room per hour) |
+| `/rooms/{code}/invite` | `token`, `handles` (up to 5), `from_handle?` + `owner_key?` (the inviter's own claimed handle and key; when they match, each invite carries `fromHandle`) | any player, lobby or between rounds; `results`: each handle `sent` or `not_set_up`; `game_active`, `full`, 429 `invite_limit` (10 per room per hour) |
 | `/handles/{handle}/claim` | `owner_key`, `webhook?`, `key?` | `claimed` / `updated`; 409 `taken` if another key holds it |
-| `/handles/{handle}/invites` | `owner_key` | pending invites, newest first (`id`, `room`, `from`, `length`, `at`, `exp`) |
+| `/handles/{handle}/invites` | `owner_key` | pending invites, newest first (`id`, `room`, `from`, `fromHandle?`, `length`, `at`, `exp`) |
 | `/handles/{handle}/dismiss` | `owner_key`, `room` | drop the invite to that room |
 | `/handles/{handle}/release` | `owner_key` | delete the handle record |
 
@@ -43,7 +43,7 @@ Webhook events (POST to the player's own URL, `Authorization: Bearer <key>` when
 `{"context": "Nota shared game K7P3: your turn. ...", "nota_event": {"v": 1, "id", "type", "room", "round", "player", "at", ...}}`
 with `type` one of `your_turn` (+`deadline`, `skip_at`, `after_skip`), `one_minute_left`, `turn_skipped` (+`next`),
 `game_over` (+`status`, `winner`, `word`, `points`), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`), `room_closed` (+`closed_by`, `word?`),
-and `invited` (to a handle's webhook: `id`, `room`, `from`, `length`, `handle`, `exp`; the Nota re-checks it with its key).
+and `invited` (to a handle's webhook: `id`, `room`, `from`, `fromHandle?`, `length`, `handle`, `exp`; the Nota re-checks it with its key).
 A player's own action never wakes their own Nota.
 
 ## Develop, test, deploy

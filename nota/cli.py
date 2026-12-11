@@ -23,6 +23,7 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
     (re.compile(r"^\s*invite\s+(@\w{1,15}(?:(?:\s*,\s*|\s+and\s+|\s+)@\w{1,15}){0,4})\s*[.!]*\s*$", re.I), "invite"),
     (re.compile(r"^\s*(?:invites|my\s+invites)\s*[?.!]*\s*$", re.I), "invites"),
+    (re.compile(r"^\s*not\s+now\s*[.!]*\s*$", re.I), "not_now"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
@@ -210,6 +211,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             res = {"status": "error", "renders": [],
                    "message": "Couldn't reach the Nota server. Try again in a moment."}
         return finish(res, chat, cmd)
+    if cmd == "not_now":
+        return finish(shared.not_now(chat), chat, cmd)  # the invite card's second button: harmless anywhere
     if cmd == "invite" and not in_room:
         return finish(shared.invite(chat, []), chat, cmd)
     if cmd in SHARED_ONLY and not in_room:
@@ -225,6 +228,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                    "message": "Couldn't reach the Nota server. Try again in a moment."}
         if res.get("status") == "ignored":
             return finish(res, chat, cmd)
+        if cmd == "shared_join" and res.get("status") == "shared_joined":
+            shared.dismiss_joined(res.get("room") or shared.current_room(chat) or "")
         if msg_id and res.get("status") != "error":
             shared.seen_put(chat, msg_id, res)
         return finish(res, chat, cmd)

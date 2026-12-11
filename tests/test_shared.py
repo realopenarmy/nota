@@ -513,7 +513,7 @@ def test_invited_event_is_checked_against_the_server(fake):
     body = {"context": "x", "nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
     r = shared.event("main", json.dumps(body))
     assert r["status"] == "invited"
-    assert r["message"] == "Ana invited you to a shared game (5 letters). Type join to play."
+    assert r["message"] == "Ana invited you to a shared game (5 letters, room K7P3). Type join to play."
     assert shared.event("main", json.dumps(body))["status"] == "ignored"  # same id twice
     forged = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv(id_="inv-ZZZZ-1", room="ZZZZ", frm="Mallory")}}
     assert shared.event("main", json.dumps(forged))["status"] == "ignored"
@@ -706,3 +706,67 @@ def test_room_closed_event_clears_membership(fake):
     assert r["message"] == "Room K7P3 is closed. Type new game or new shared game."
     assert shared.current_room("main") is None
     assert shared.event("main", __import__("json").dumps(body))["status"] == "ignored"
+
+
+# ---------- invite card (2026-12-10.1) ----------
+
+def test_invite_card_shows_the_handle_and_code_and_renders_a_png(fake):
+    x = dict(inv(room="DXTU", frm="Cy", length=None, id_="inv-DXTU-abc12"), fromHandle="alice_test")
+    with_handle(fake, [x])
+    r = shared.event("main", json.dumps({"nota_event": {"v": 1, "type": "invited", "handle": "ben", **x}}))
+    assert r["status"] == "invited" and r["room"] == "DXTU"
+    assert r["message"] == "@alice_test invited you to a shared game (random length, room DXTU). Type join to play."
+    assert "Cy" not in r["message"]
+    assert r["buttons"] == [{"label": "Join game", "value": "join DXTU"}, {"label": "Not now", "value": "not now"}]
+    spec = r["renders"][0]
+    assert spec["kind"] == "invite" and spec["from"] == "@alice_test" and spec["room"] == "DXTU"
+    assert spec["length_text"] == "Random length" and spec["left_text"].endswith("h left")
+    out = cli.finish(r, "main", "event")
+    assert len(out["images"]) == 1
+    from pathlib import Path
+    from PIL import Image
+    png = Path(out["images"][0])
+    assert png.suffix == ".png" and png.exists() and png.stat().st_size < 300_000
+    assert Image.open(png).size == (1080, 1050)
+
+
+def test_invite_card_falls_back_to_the_room_name_without_a_verified_handle(fake):
+    with_handle(fake, [inv(room="DXTU", frm="Cy", id_="inv-DXTU-1")])
+    r = shared.event("main", json.dumps({"nota_event": {"v": 1, "type": "invited", "handle": "ben",
+                                                        **inv(room="DXTU", frm="Cy", id_="inv-DXTU-1")}}))
+    assert r["message"].startswith("Cy invited you") and r["renders"][0]["from"] == "Cy"
+
+
+def test_invite_sends_this_notas_handle_as_proof(fake):
+    join_room(fake)
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@alice_test")
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "ben", "status": "sent"}]})
+    say("invite @ben")
+    path, body = next(c for c in fake.calls if c[0] == "/rooms/K7P3/invite")
+    assert body["from_handle"] == "alice_test" and len(body["owner_key"]) >= 32
+
+
+def test_invites_list_shows_the_handle_and_time_left(fake):
+    with_handle(fake, [dict(inv(room="DXTU", frm="Cy", length=None), fromHandle="alice_test")])
+    r = say("invites")
+    assert "1. @alice_test · room DXTU · random length · " in r["message"] and "h left" in r["message"]
+
+
+def test_not_now_is_harmless(fake):
+    assert cli.parse("Not now") == ("not_now", None)
+    assert say("not now")["status"] == "ignored"  # no handle, no invite: quiet
+    with_handle(fake, [inv(room="DXTU")])
+    r = say("not now")
+    assert r["status"] == "not_now" and "stays open" in r["message"]
+    assert not any(c[0].endswith("/dismiss") for c in fake.calls)
+
+
+def test_join_code_from_the_button_dismisses_that_invite(fake):
+    with_handle(fake, [inv(room="DXTU", id_="inv-DXTU-1")])
+    fake.replies["join"] = (201, {"ok": True, "status": "joined", "code": "DXTU", "token": "u" * 48,
+                                  "state": state(code="DXTU", status="lobby", turn=None, you="Ben")})
+    r = say("join DXTU", player="Ben")
+    assert r["status"] == "shared_joined"
+    assert ("/handles/ben/dismiss", {"owner_key": shared.load_handle()["owner_key"], "room": "DXTU"}) in fake.calls

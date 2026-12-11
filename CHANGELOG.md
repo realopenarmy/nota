@@ -2,6 +2,16 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-10.1
+
+Invites now arrive as a Nota card with Join game and Not now buttons, and show who invited you by their X handle.
+
+- **Invite card.** When a friend invites you, your Nota posts a card: the inviter's @handle, the room code in big letter tiles, the word length and the time left, then a question with **Join game** (`join CODE`) and **Not now**. If buttons can't be shown, the card comes with "Type join to play." If you're already in another room, there are no buttons and the card says to leave first.
+- **Inviter's handle.** The inviting Nota proves its own claimed handle to the server (with its owner key), and the invite carries it. Without a claimed handle, or before the server update is deployed, the card and `invites` show the inviter's room name instead.
+- **`not now`.** A new harmless command (the second button): the invite stays waiting until it expires. Quiet when no invite is waiting.
+- **`invites`** lists the inviter's @handle and hours left. Joining with `join CODE` now also clears the invite to that room.
+- **Server 2026-12-10.1.** `/rooms/{code}/invite` accepts `from_handle` and `owner_key`; invites carry `fromHandle` when they match. Needs a deploy of `nota-server`.
+
 ## 2026-12-04.2
 
 The host's first word starts a shared round once a friend has joined.

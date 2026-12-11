@@ -530,14 +530,95 @@ def _paper_square(size):
     return Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
 
 
-RENDERERS = {"board": render_board, "winner": render_winner, "cancelled": render_cancelled}
+# ---------- invite card ----------
+
+INVITE_W, INVITE_H = 1080, 1050
+PILL = (236, 221, 190, 255)
+PILL_EDGE = (176, 150, 112, 255)
+
+
+def _invite_paper(h: int, w: int) -> Image.Image:
+    """The board paper with its grain softened (a grainy PNG is ~600 KB, this one ~150 KB). Cached on disk."""
+    cache = renders_dir() / "_cache"
+    path = cache / f"invite-paper{PAPER_VERSION}-{w}x{h}.png"
+    if path.exists():
+        base = Image.open(path).convert("RGB")
+    else:
+        cache.mkdir(parents=True, exist_ok=True)
+        base = _paper(h, w).convert("RGB").reduce(S)
+        x0 = BIND + 3
+        page = base.crop((x0, 0, w, h)).filter(ImageFilter.GaussianBlur(6))
+        base.paste(page, (x0, 0))
+        base.save(path, "PNG", compress_level=1)
+    return base.resize((w * S, h * S), Image.Resampling.NEAREST).convert("RGBA")
+
+
+def render_invite(spec: dict, path: Path) -> Path:
+    """The card a friend's Nota posts when they are invited: who, the room code in tiles, length, time left."""
+    w, h = INVITE_W, INVITE_H
+    img = _invite_paper(h, w)
+    cx = _cx(w)
+    k = w / 840  # laid out on an 840-wide grid
+    tf = title_font(64 * k, 700)
+    tw = tf.getlength("Nota") / S
+    th = 64 * k * 0.62
+    gap = th * 0.30
+    total = 3 * gap + 64 * k * 0.22 + tw
+    left = cx - total / 2
+    _tally(img, left, 80 * k, th, SEAL, 3.4 * k)
+    _text(img, (left + 3 * gap + 64 * k * 0.22, 78 * k), "Nota", tf, INK, "lm")
+    rule = (176, 148, 108, 255)
+    d = ImageDraw.Draw(img)
+    for y in (128 * k, 676 * k):
+        d.line([((cx - 300 * k) * S, y * S), ((cx + 300 * k) * S, y * S)], fill=rule, width=2 * S)
+    _tracked(img, (cx, 176 * k), "YOU'RE INVITED", serif(30 * k), SEAL, 7 * k)
+    nf = title_font(54 * k, 700)
+    _text(img, (cx, 236 * k), _fit(str(spec["from"]), nf, w - BIND - 120), nf, INK)
+    _text(img, (cx, 292 * k), "invited you to a shared game", title_font(36 * k, 500), MUTED)
+    L = Layers(img.size)
+    code = str(spec["room"])
+    t, tg = 150 * k, 22 * k
+    ty = 338 * k
+    x = cx - (len(code) * t + (len(code) - 1) * tg) / 2
+    lf = serif(96 * k, "Regular")
+    for ch in code:
+        _tile(L, (x, ty, x + t, ty + t), ch, lf, radius=12 * k)
+        x += t + tg
+    pf = serif(28 * k)
+    items = [spec["length_text"], spec["left_text"]]
+    ws = [pf.getlength(s_) / S + 56 * k for s_ in items]
+    x = cx - (sum(ws) + 20 * k) / 2
+    pills = []
+    for s_, pw in zip(items, ws):
+        L.solid_rr((x, 572 * k, x + pw, 634 * k), 31 * k, PILL, PILL_EDGE, 2)
+        pills.append((x + pw / 2, s_))
+        x += pw + 20 * k
+    img = L.flatten(img, blur=4)
+    _tracked(img, (cx, 536 * k), "ROOM CODE", serif(22 * k), DIM, 6 * k)
+    for px, s_ in pills:
+        _text(img, (px, 603 * k), s_, pf, MUTED)
+    _text(img, (cx, 720 * k), spec.get("hint", "Tap Join game, or type join"), italic(32 * k), MUTED)
+    _text(img, (cx, 766 * k), "2–8 players · the host starts the round", italic(28 * k), DIM)
+    _text(img, (cx, h - 22), COPYRIGHT, italic(15), DIM)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = img.convert("RGB").reduce(S)
+    if path.suffix == ".png":  # a small palette: the softened paper and the text need few colours
+        out.quantize(64, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(path, "PNG")
+    else:
+        out.save(path, "JPEG", quality=90, subsampling=0)
+    return path
+
+
+RENDERERS = {"board": render_board, "winner": render_winner, "cancelled": render_cancelled,
+             "invite": render_invite}
 
 
 def image_path(chat_key: str, spec: dict) -> Path:
     tag = {"board": f"board-{len(spec.get('rows', []))}"}.get(spec["kind"], spec["kind"])
     if spec.get("tag"):
         tag += f"-{spec['tag']}"
-    return renders_dir() / chat_key / f"{spec['game']}-{tag}.{IMAGE_FORMAT}"
+    ext = "png" if spec["kind"] == "invite" else IMAGE_FORMAT  # the invite card is always a small PNG
+    return renders_dir() / chat_key / f"{spec['game']}-{tag}.{ext}"
 
 
 def render(chat_key: str, spec: dict, force: bool = False) -> Path:
@@ -560,4 +641,7 @@ def warm() -> int:
         if not path.exists():
             _make_paper(h, w).save(path, "PNG", compress_level=1)
             built += 1
+    if not (cache / f"invite-paper{PAPER_VERSION}-{INVITE_W}x{INVITE_H}.png").exists():
+        _invite_paper(INVITE_H, INVITE_W)
+        built += 1
     return built

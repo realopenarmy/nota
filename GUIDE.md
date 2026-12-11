@@ -143,7 +143,7 @@ Nota: Invite sent to @ben. @cy hasn't set up invites yet. Send them the code K7P
 
 `join`
 
-Got an invite? Ben's Nota says "Ana invited you to a shared game (5 letters). Type join to play." Plain `join` accepts the newest invite.
+Got an invite? Ben's Nota posts an invite card: "@ana invited you to a shared game", the room code in big letter tiles, the word length and the time left. Under it are two buttons. **Join game** joins that room; **Not now** leaves the invite waiting. The text under the card says "@ana invited you to a shared game (5 letters, room K7P3). Type join to play.", so plain `join` works too and accepts the newest invite. The card shows the inviter's X handle when their Nota has invites turned on; otherwise it shows their name in the room.
 
 You: `join`  
 Nota: Joined K7P3. Players: Ana, Ben. Waiting for Ana to play the first word.
@@ -152,12 +152,16 @@ Nota: Joined K7P3. Players: Ana, Ben. Waiting for Ana to play the first word.
 
 Joining with the code works too (2 to 8 players). The reply is the same as plain `join`.
 
+`not now`
+
+Leaves an invite for later (it's what the Not now button sends). The invite stays until it expires; type `join` or `invites` when you're ready.
+
 `invites`
 
 See the invites waiting for you. Each one lasts 24 hours, or until its room closes.
 
 You: `invites`  
-Nota: Invites waiting: 1. Ana · room K7P3 · 5 letters · 23h left. Type join to play.
+Nota: Invites waiting: 1. @ana · room K7P3 · 5 letters · 23h left. Type join to play.
 
 Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @name or share code K7P3." If a friend types a word first: "Waiting for Ana to play the first word."
 

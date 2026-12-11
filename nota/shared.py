@@ -912,7 +912,8 @@ def invite(chat: str, raw: list[str]) -> dict:
     handles = [h for h in raw if h not in me]
     if not handles:
         return _res("rejected", "That's this Nota's own handle. Invite a friend, like invite @ben.")
-    rec, body, alt = _act(chat, "invite", {"handles": handles}, retry=False)
+    proof = {"from_handle": mine["handle"], "owner_key": mine["owner_key"]} if mine else {}
+    rec, body, alt = _act(chat, "invite", {"handles": handles, **proof}, retry=False)
     if body is None:
         return alt
     code = rec.get("room")
@@ -947,6 +948,47 @@ def invite(chat: str, raw: list[str]) -> dict:
                 **({"fingerprint": fp} if fp else {}))
 
 
+def inviter(x: dict) -> str:
+    """The inviter as the invitee sees them: their X @handle when the server verified it, else the room name
+    (the inviter's Nota has no handle claimed, or the invite came from a server older than 2026-12-10.1)."""
+    h = clean_handle(str(x.get("fromHandle") or ""))
+    return f"@{h}" if h else str(x.get("from") or "A friend")
+
+
+def _hours_left(x: dict, now_ms: float) -> int:
+    return max(1, int((x["exp"] - now_ms) // 3600_000))
+
+
+def invite_card(x: dict, hint: str = "Tap Join game, or type join") -> dict:
+    """Render spec for the invite card (one PNG per invite id)."""
+    return {"kind": "invite", "game": f"invite-{x['room']}", "tag": str(x["id"])[-24:], "room": x["room"],
+            "from": inviter(x), "length_text": _len_text(x.get("length")).capitalize(),
+            "left_text": f"{_hours_left(x, time.time() * 1000)}h left", "hint": hint}
+
+
+def invite_buttons(room: str) -> list[dict]:
+    """The question widget under the card: each value is sent back to Nota as the player's message."""
+    return [{"label": "Join game", "value": f"join {room}"}, {"label": "Not now", "value": "not now"}]
+
+
+def not_now(chat: str) -> dict:
+    """'not now' (the second invite button): the invite stays pending. Quiet when no invite is waiting."""
+    try:
+        d, inv = _my_invites()
+    except ServerError:
+        return _res("ignored", "")
+    if not inv:
+        return _res("ignored", "")
+    return _res("not_now", "Okay, maybe later. The invite stays open until it expires; type join when you're ready.")
+
+
+def dismiss_joined(room: str) -> None:
+    """After join CODE (e.g. the Join game button), drop a pending invite to that room."""
+    d = load_handle()
+    if d:
+        _dismiss(d, room)
+
+
 def invites(chat: str) -> dict:
     d, inv = _my_invites()
     if not d:
@@ -954,8 +996,8 @@ def invites(chat: str) -> dict:
     if not inv:
         return _res("invites", "No invites waiting. Type join CODE to join a room.")
     now = time.time() * 1000
-    lines = [f"{i}. {x['from']} · room {x['room']} · {_len_text(x.get('length'))} · "
-             f"{max(1, int((x['exp'] - now) // 3600_000))}h left" for i, x in enumerate(inv, 1)]
+    lines = [f"{i}. {inviter(x)} · room {x['room']} · {_len_text(x.get('length'))} · "
+             f"{_hours_left(x, now)}h left" for i, x in enumerate(inv, 1)]
     tail = f"Type join for the newest, or join {inv[-1]['room']}." if len(inv) > 1 else "Type join to play."
     return _res("invites", "Invites waiting:\n" + "\n".join(lines) + "\n" + tail)
 
@@ -990,15 +1032,17 @@ def _invite_event(chat: str, ev: dict) -> dict:
     seen.append(str(ev["id"])[:80])
     del seen[:-SEEN_EVENTS]
     _save_handle(d)
-    msg = f"{x['from']} invited you to a shared game ({_len_text(x.get('length'))})."
+    msg = f"{inviter(x)} invited you to a shared game ({_len_text(x.get('length'))}, room {x['room']})."
     cur = current_room(chat)
     if cur == x["room"]:
         return _res("ignored", "", stale=True)
-    if cur:
+    if cur:  # no buttons: Join game would be refused until they leave
         msg += f" You're in room {cur} now, so type leave first, then join {x['room']}."
-    else:
-        msg += " Type join to play."
-    return _res("invited", msg, room=x["room"])
+        card = invite_card(x, hint=f"Type leave, then join {x['room']}")
+        return _res("invited", msg, [card], room=x["room"], buttons=[])
+    msg += " Type join to play."
+    return _res("invited", msg, [invite_card(x)], room=x["room"], question="Join the game?",
+                buttons=invite_buttons(x["room"]))
 
 
 # ---------- webhook events ----------

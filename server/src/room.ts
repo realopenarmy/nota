@@ -579,7 +579,7 @@ export class Room extends DurableObject<Env> {
   // Any player can invite, in the lobby or between rounds. Each handle gets "sent" (webhook 2xx),
   // "queued" (stored, wake failed or no hook), "busy" (inbound flood, not stored), "not_set_up" or
   // "bad_handle"; only the inviter sees that, and the invitee's Nota only learns of rooms it was invited to.
-  async invite(token: unknown, handles: unknown): Promise<Reply> {
+  async invite(token: unknown, handles: unknown, fromHandle?: unknown, ownerKey?: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
     const r = this.room!;
@@ -594,9 +594,14 @@ export class Room extends DurableObject<Env> {
     if (!budget.ok) return { http: 429, body: { ok: false, status: "invite_limit", message: `Too many invites. Send the code ${r.code}, or try again in an hour.`, state: this.view(me) } };
     r.invitesSent = [...budget.recent, ...list.map(() => now)];
     await this.save();
+    // The inviter's handle goes on the invite only if their Nota proves it holds it; otherwise just the room name.
+    const fh = normalizeHandle(fromHandle);
+    const verified = fh && validOwnerKey(ownerKey)
+      ? await (this.env.ROOMS.getByName("@" + fh) as unknown as Room).handleOwns(ownerKey)
+      : false;
     const results: { handle: string; status: string }[] = [];
     for (const h of list) {
-      const inv: Invite = { id: `inv-${r.code}-${randHex(5)}`, room: r.code, from: me.name, length: r.wordLength, at: now, exp: now + INVITE_TTL_MS };
+      const inv: Invite = { id: `inv-${r.code}-${randHex(5)}`, room: r.code, from: me.name, ...(verified && fh ? { fromHandle: fh } : {}), length: r.wordLength, at: now, exp: now + INVITE_TTL_MS };
       const res = await (this.env.ROOMS.getByName(`@${h}`) as unknown as Room).handleAddInvite(inv);
       const event = { v: 1, type: "invited", handle: h, ...inv };
       // Quick 2xx check for "sent"; if it is still running after INVITE_WEBHOOK_WAIT_MS, say queued
@@ -667,6 +672,12 @@ export class Room extends DurableObject<Env> {
     const invites = rec.invites.filter((x) => x.room !== String(room ?? "").toUpperCase());
     await this.ctx.storage.put("handle", { ...rec, invites });
     return { http: 200, body: { ok: true, status: "dismissed", left: invites.length } };
+  }
+
+  /** Called by a room: does this owner key hold this handle? (No details either way.) */
+  async handleOwns(key: unknown): Promise<boolean> {
+    const rec = await this.hauth(key);
+    return !("http" in rec);
   }
 
   /** Called by a room. Stores the invite if the handle is claimed; returns the hook to wake (if any). */

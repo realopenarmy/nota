@@ -199,7 +199,8 @@ export function inviteBudget(sent: number[], now: number, n: number): { recent: 
   return { recent, ok: recent.length + n <= INVITES_PER_ROOM_HOUR };
 }
 
-export interface Invite { id: string; room: string; from: string; length: number | null; at: number; exp: number }
+// fromHandle: the inviter's own X handle, only when their Nota proved it holds that handle (owner key).
+export interface Invite { id: string; room: string; from: string; fromHandle?: string; length: number | null; at: number; exp: number }
 
 /** Drop expired invites, replace any older invite to the same room, keep the newest few. */
 export function addInvite(list: Invite[], inv: Invite, now: number): Invite[] {
