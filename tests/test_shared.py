@@ -46,7 +46,7 @@ class FakeServer:
 @pytest.fixture
 def fake(monkeypatch):
     f = FakeServer()
-    monkeypatch.setattr(shared, "call", f)
+    monkeypatch.setattr(shared, "_http", f)
     return f
 
 
@@ -862,4 +862,96 @@ def test_invite_rejected_wake_says_alerts_look_broken(fake):
                                     "state": state(status="lobby", turn=None)})
     r = say("invite @ben @cy")
     assert r["message"].startswith("Nota alerts for @ben and @cy look broken, so they didn't get the card.")
+
+
+
+
+# ---------- self-repair flag and handle re-claim (2026-12-11.2) ----------
+
+BROKEN = {"scope": "player", "since": 1_797_000_000_000, "at": 1_797_000_100_000, "count": 2, "http": 401}
+
+
+def test_alerts_flag_from_a_room_answer_surfaces_once_then_clears(fake, monkeypatch):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "alerts_broken": BROKEN, "state": state()})
+    r = say("board")
+    assert r["alerts_broken"]["http"] == 401 and r["alerts_broken"]["count"] == 2
+    assert "refused (HTTP 401) 2 times" in r["alerts_hint"] and "Self-repair" in r["alerts_hint"]
+    r = say("board")
+    assert "alerts_broken" not in r  # once per run of failures...
+    monkeypatch.setattr(shared, "ALERTS_RESURFACE_S", 0)
+    assert "alerts_broken" in say("board")  # ...and again after ALERTS_RESURFACE_S
+    # an answer without the flag from the same room clears it
+    fake.replies["state"] = None
+    say("board")
+    assert shared.load_alerts().get("flag") is None
+    assert "alerts_broken" not in say("board")
+
+
+def test_alerts_flag_is_cleared_by_webhook_set_and_a_good_ping(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    fake.replies["invites"] = (200, {"ok": True, "status": "invites", "handle": "ben", "invites": [],
+                                     "alerts_broken": {**BROKEN, "scope": "handle"}})
+    r = say("invites")
+    assert r["alerts_broken"]["scope"] == "handle"
+    shared.set_webhook(None, "https://example.com/hook", "k" * 20)
+    assert shared.load_alerts().get("flag") is None
+    say("invites")
+    assert shared.load_alerts()["flag"]["info"]["http"] == 401
+    fake.replies["ping"] = ping_reply("ok", True, 200)
+    r = shared.setup_status()
+    assert r["webhook_ok"] is True and r["alerts_broken"] is None and shared.load_alerts().get("flag") is None
+
+
+def test_setup_status_reports_alerts_broken(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    shared.set_webhook(None, "https://example.com/hook", "secret-key-value")
+    fake.replies["ping"] = ping_reply("rejected", False, 404)
+    r = shared.setup_status()
+    assert r["alerts_broken"]["http"] == 404 and r["alerts_broken"]["check"] == "rejected"
+    assert "secret-key-value" not in json.dumps(r)
+    # ping not answered yet, but the server flagged the hook: still reported
+    fake.replies["ping"] = (200, {"ok": True, "status": "ping", "result": "pending", "webhook_ok": None, "http": None,
+                                  "alerts_broken": {**BROKEN, "scope": "handle"}})
+    r = shared.setup_status()
+    assert r["webhook_ok"] is None and r["alerts_broken"]["count"] == 2 and "Self-repair" in r["webhook_hint"]
+
+
+def test_event_output_never_carries_the_flag(fake, capsys):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "alerts_broken": BROKEN, "state": state()})
+    cli.main(["event", "--chat", "main", json.dumps({"type": "your_turn", "id": "K7P3-x-9", "room": "K7P3"})])
+    assert "alerts_broken" not in capsys.readouterr().out
+
+
+def test_released_handle_is_claimed_again_and_explained(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    key = shared.load_handle()["owner_key"]
+    answers = iter([(401, {"ok": False, "status": "bad_key", "message": "This Nota doesn't hold that handle."}),
+                    (200, {"ok": True, "status": "invites", "handle": "ben", "invites": []})])
+    ok_reply = (200, {"ok": True, "status": "invites", "handle": "ben", "invites": []})
+    fake.replies["invites"] = lambda body: next(answers, ok_reply)
+    fake.replies["claim"] = (200, {"ok": True, "status": "claimed", "handle": "ben", "webhook": False})
+    r = say("invites")
+    paths = [p for p, _ in fake.calls[-3:]]
+    assert paths == ["/handles/ben/invites", "/handles/ben/claim", "/handles/ben/invites"]
+    assert fake.calls[-2][1]["owner_key"] == key
+    assert "was released" in r["handle_notice"] and "claimed it again" in r["handle_notice"]
+    assert "handle_notice" not in say("invites")
+    assert shared.load_handle()["handle"] == "ben"
+
+
+def test_released_handle_taken_by_another_nota_turns_invites_off(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    fake.replies["invites"] = (401, {"ok": False, "status": "bad_key", "message": "This Nota doesn't hold that handle."})
+    fake.replies["claim"] = (409, {"ok": False, "status": "taken", "message": "@ben is already claimed by another Nota."})
+    r = say("invites")
+    assert "another Nota has claimed it" in r["handle_notice"]
+    assert shared.load_handle() is None
+    st = shared.setup_status()
+    assert st["handle"] is None and st["ask_handle"] is False
 

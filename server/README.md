@@ -40,6 +40,20 @@ Player tokens are random (24 bytes), stored hashed (SHA-256). Errors: 401 bad to
 409 full/not enough players, 429 rate limited (30 requests a minute per player; 20 creates or joins a minute
 per IP through the Workers rate-limit binding).
 
+Self-repair flag: a refused wake or ping (4xx except 408/429) to a handle's or player's hook is recorded on that
+record as `broken: {since, at, count, http}` (plus the release counters). Every authenticated answer to that Nota then
+includes `alerts_broken: {scope: "handle"|"player", since, at, count, http}`: handle `claim`/`invites`/`dismiss`/`ping`,
+and every room answer built for that player (`state`, `guess`, `invite`, ...). A 2xx wake or ping clears it, and so does a
+re-claim with a hook or `/rooms/{code}/webhook` (which also drop the cached ping). Delivery objects report refusals (and
+a 2xx only when the player is flagged) back to the room; invite deliveries report to the handle record whenever
+they finish. No extra wakes are sent.
+
+Cautious release (constants in `src/logic.ts`): a handle is released when `RELEASE_MIN_REJECTIONS` (3) refusals with a
+status in `RELEASE_STATUSES` (401, 403, 404, 410) span at least `RELEASE_MIN_SPAN_MS` (7 days) from the first to the last,
+with no 2xx in between and no authenticated owner-key call since the first (`lastOwnerCall`, written at most hourly,
+always on the first call after a run starts). Timeouts, 5xx, 408 and 429 never count. Release deletes the record (hook,
+key hash, pending invites); the next owner-key call gets the usual 401 and the client re-claims if it's free.
+
 Pings: `ping` sends `{"type": "ping", "id", "room", "handle?", "at"}` to the caller's own registered hook and returns
 `{"status": "ping", "result", "http", "webhook_ok", "at", "cached"}` (never the URL or key). `result`: `ok` (2xx),
 `rejected` (4xx), `failed` (5xx or network error), `no_answer` (aborted after 2 minutes), `no_hook`, or `pending`

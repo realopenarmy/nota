@@ -12,6 +12,7 @@ import {
   normalizeHandle, validOwnerKey, webhookLogLine, webhookOk, type Invite,
   PING_WAIT_MS, PINGS_PER_HOUR, pingReusable, pingVerdict, wakeResult,
   type HookOutcome, type HookStatus, type PingRec, type WakeResult,
+  brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, type Broken,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -33,6 +34,7 @@ interface Hook { url: string; key: string | null }
 interface Player {
   id: string; name: string; tokenHash: string; color: string; joinedAt: number;
   hook: Hook | null; skipsInRow: number;
+  broken?: Broken; // self-repair flag: this player's hook refused a wake or ping (cleared by a 2xx or a new hook)
 }
 interface Row { player: string; word: string; a: number; b: number; kind: Kind; t: number }
 interface Game {
@@ -54,6 +56,8 @@ interface RoomState {
 interface HandleRec {
   handle: string; keyHash: string; hook: Hook | null; invites: Invite[]; inbound: number[];
   claimedAt: number; updatedAt: number;
+  broken?: Broken; // self-repair flag for the handle's hook; also drives the cautious release
+  lastOwnerCall?: number; // last authenticated owner-key call (an active Nota is never released)
 }
 const HANDLE_INBOUND_PER_HOUR = 20;
 export interface Reply { http: number; body: Record<string, unknown> }
@@ -183,7 +187,8 @@ export class Room extends DurableObject<Env> {
   }
 
   private ok(me: Player | null, status: string, extra: Record<string, unknown> = {}, http = 200): Reply {
-    return { http, body: { ok: true, status, ...extra, state: this.view(me) } };
+    const flag = brokenView(me?.broken);
+    return { http, body: { ok: true, status, ...extra, ...(flag ? { alerts_broken: { scope: "player", ...flag } } : {}), state: this.view(me) } };
   }
 
   // ---------- events ----------
@@ -253,16 +258,35 @@ export class Room extends DurableObject<Env> {
     return p;
   }
 
-  // Start the fetch and return at once so the room's output gate is not held.
-  async hookAccept(hook: Hook, event: Record<string, unknown>): Promise<void> {
-    this.ctx.waitUntil(Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS).then(() => undefined));
+  // Start the fetch and return at once so the room's output gate is not held. `back` reports a refusal (or,
+  // when the player is flagged, a 2xx) to the room so it can set or clear that player's alerts_broken flag.
+  async hookAccept(hook: Hook, event: Record<string, unknown>, back?: { room: string; player: string; reportOk: boolean }): Promise<void> {
+    this.ctx.waitUntil(Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS).then(async (o) => {
+      if (!back || !(isRefusal(o.status) || (o.ok && back.reportOk))) return;
+      try {
+        await (this.env.ROOMS.getByName(back.room) as unknown as Room).playerWake(back.player, hook.url, o.status);
+      } catch { /* the room may be gone */ }
+    }));
   }
 
   private send(out: Outgoing[]): void {
     const jobs = out.filter((o) => o.to.hook);
     if (!jobs.length) return;
-    // Hand each wake to a delivery object and return; the room never awaits the webhook.
-    this.ctx.waitUntil(Promise.all(jobs.map(({ to, event }) => this.hookStub(event.id).hookAccept(to.hook!, event))));
+    // Hand each wake to a delivery object and return; the room never awaits the webhook. (The room may already
+    // be destroyed here, e.g. room_closed, so the code comes from the event; playerWake then finds no room.)
+    this.ctx.waitUntil(Promise.all(jobs.map(({ to, event }) =>
+      this.hookStub(event.id).hookAccept(to.hook!, event, { room: String(event.room), player: to.id, reportOk: !!to.broken }))));
+  }
+
+  /** Called by a delivery object: how a wake to this player's hook went (refusal or 2xx only). */
+  async playerWake(playerId: string, hookUrl: string, status: HookStatus): Promise<void> {
+    const r = this.room;
+    const p = r?.players.find((x) => x.id === playerId);
+    if (!r || !p || !p.hook || p.hook.url !== hookUrl) return;
+    const nb = nextBroken(p.broken, status, Date.now());
+    if (nb === undefined) return;
+    if (nb) p.broken = nb; else delete p.broken;
+    await this.save();
   }
 
   private others(except: Player | null): Player[] {
@@ -370,6 +394,8 @@ export class Room extends DurableObject<Env> {
     const hook = hookFrom(hookUrl, key, this.env.ALLOW_HTTP_HOOKS === "1");
     if (hook === "bad") return err(400, "bad_webhook", "The webhook must be an https URL (and the key plain text).");
     me.hook = hook;
+    delete me.broken; // a new or re-registered hook starts clean
+    await this.ctx.storage.delete(`ping:p:${me.id}`);
     await this.save();
     return this.ok(me, "webhook_saved");
   }
@@ -619,15 +645,20 @@ export class Room extends DurableObject<Env> {
       // Quick 2xx check for "sent"; if it is still running after INVITE_WEBHOOK_WAIT_MS, say queued
       // but leave the same fetch going (do not abort — that would cancel the routine).
       // `status` stays sent/queued/busy/not_set_up for old clients; `wake` says why a stored invite is queued.
-      const wake: WakeResult | null = !res.stored ? null : res.hook ? await this.deliverInvite(res.hook, event) : "no_hook";
+      const wake: WakeResult | null = !res.stored ? null : res.hook ? await this.deliverInvite(h, res.hook, event, res.broken) : "no_hook";
       const status = inviteResultStatus({ registered: res.registered, stored: res.stored, delivered: wake === "ok" });
       results.push({ handle: h, status, ...(wake && status === "queued" ? { wake } : {}) });
     }
     return this.ok(me, "invited", { results, bad });
   }
 
-  private async deliverInvite(hook: Hook, event: Record<string, unknown>): Promise<WakeResult> {
+  private async deliverInvite(handle: string, hook: Hook, event: Record<string, unknown>, flagged: boolean): Promise<WakeResult> {
     const task = this.hookStub(event.id).hookDeliver(hook, event);
+    // Whenever it finishes (even after the 5 s check), tell the handle record about a refusal, or a 2xx when flagged.
+    this.ctx.waitUntil(task.then(async (o) => {
+      if (!(isRefusal(o.status) || (o.ok && flagged))) return;
+      await (this.env.ROOMS.getByName(`@${handle}`) as unknown as Room).handleWake(hook.url, o.status);
+    }).catch(() => undefined));
     const raced = await firstSettledOrWait(task, INVITE_WEBHOOK_WAIT_MS);
     return raced.timedOut ? "no_answer" : wakeResult(raced.value.status);
   }
@@ -637,11 +668,15 @@ export class Room extends DurableObject<Env> {
   // URL or key. The answer is stored under `ping:<slot>` and reused for a while, so asking again (setup-status,
   // `nota webhook test`) doesn't wake the routine again. At most PINGS_PER_HOUR fresh wakes per slot an hour.
 
-  private async pingHook(slot: string, hook: Hook | null, event: Record<string, unknown>): Promise<Reply> {
-    const view = (rec: Pick<PingRec, "result" | "http" | "at"> | null, extra: Record<string, unknown> = {}): Reply => {
+  private async pingHook(slot: string, hook: Hook | null, event: Record<string, unknown>,
+                         record: (url: string, status: HookStatus) => Promise<void>,
+                         flag: () => Promise<{ scope: string; b: Broken | undefined }>): Promise<Reply> {
+    const view = async (rec: Pick<PingRec, "result" | "http" | "at"> | null, extra: Record<string, unknown> = {}): Promise<Reply> => {
       const result = rec ? rec.result : "not_checked";
+      const f = await flag();
+      const fb = brokenView(f.b);
       return { http: 200, body: { ok: true, status: "ping", result, http: rec?.http ?? null, at: rec?.at ?? null,
-        webhook_ok: pingVerdict(result), ...extra } };
+        webhook_ok: pingVerdict(result), ...extra, ...(fb ? { alerts_broken: { scope: f.scope, ...fb } } : {}) } };
     };
     if (!hook) return view({ result: "no_hook", http: null, at: Date.now() });
     const key = `ping:${slot}`;
@@ -659,6 +694,7 @@ export class Room extends DurableObject<Env> {
       const cur = await this.ctx.storage.get<PingRec>(key);
       const next: PingRec = { ...(cur ?? rec), result: wakeResult(o.status), http: typeof o.status === "number" ? o.status : null };
       if (cur && cur.at === rec.at) await this.ctx.storage.put(key, next);
+      await record(hook.url, o.status);
       return next;
     });
     this.ctx.waitUntil(done.then(() => undefined));
@@ -671,14 +707,18 @@ export class Room extends DurableObject<Env> {
     const me = await this.auth(token);
     if ("http" in me) return me;
     const r = this.room!;
-    return this.pingHook(`p:${me.id}`, me.hook, { v: 1, type: "ping", id: `ping-${r.code}-${randHex(5)}`, room: r.code, at: Date.now() });
+    return this.pingHook(`p:${me.id}`, me.hook, { v: 1, type: "ping", id: `ping-${r.code}-${randHex(5)}`, room: r.code, at: Date.now() },
+      (url, status) => this.playerWake(me.id, url, status),
+      async () => ({ scope: "player", b: this.room?.players.find((x) => x.id === me.id)?.broken }));
   }
 
   /** POST /handles/{handle}/ping: ping the hook stored with this handle (owner key). */
   async handlePing(key: unknown): Promise<Reply> {
     const rec = await this.hauth(key);
     if ("http" in rec) return rec;
-    return this.pingHook("h", rec.hook, { v: 1, type: "ping", id: `ping-h-${randHex(5)}`, room: "PING", handle: rec.handle, at: Date.now() });
+    return this.pingHook("h", rec.hook, { v: 1, type: "ping", id: `ping-h-${randHex(5)}`, room: "PING", handle: rec.handle, at: Date.now() },
+      (url, status) => this.handleWake(url, status),
+      async () => ({ scope: "handle", b: (await this.hrec())?.broken }));
   }
 
   // ---------- handle records (objects named "@<handle>") ----------
@@ -692,7 +732,38 @@ export class Room extends DurableObject<Env> {
     const rec = await this.hrec();
     // same answer for "no such handle" and "wrong key": a key holder learns nothing about others
     if (!k || !rec || rec.keyHash !== (await sha256(k))) return err(401, "bad_key", "This Nota doesn't hold that handle.");
+    const now = Date.now();
+    if (ownerCallNeedsWrite(rec.lastOwnerCall, rec.broken, now)) {
+      rec.lastOwnerCall = now; // this Nota is alive: it can't be auto-released for the current run
+      await this.ctx.storage.put("handle", rec);
+    }
     return rec;
+  }
+
+  private static handleFlag(rec: HandleRec): Record<string, unknown> {
+    const fb = brokenView(rec.broken);
+    return fb ? { alerts_broken: { scope: "handle", ...fb } } : {};
+  }
+
+  /**
+   * How a wake or ping to this handle's hook went (refusals and 2xx only matter). Sets or clears the flag, and
+   * releases the handle once shouldRelease() holds: RELEASE_MIN_REJECTIONS refusals (401/403/404/410) over
+   * RELEASE_MIN_SPAN_MS, no 2xx in between, and no owner-key call since the first. Releasing drops the hook,
+   * the key hash and pending invites; the old Nota can claim it again if it's still free.
+   */
+  async handleWake(hookUrl: string, status: HookStatus): Promise<void> {
+    const rec = await this.hrec();
+    if (!rec || !rec.hook || rec.hook.url !== hookUrl) return;
+    const nb = nextBroken(rec.broken, status, Date.now());
+    if (nb === undefined) return;
+    if (nb && shouldRelease(nb, rec.lastOwnerCall)) {
+      console.log(`nota handle auto-released after ${nb.relCount} refusals over ${Math.round((nb.relAt! - nb.relSince!) / 3600_000)}h`);
+      await this.ctx.storage.deleteAll();
+      return;
+    }
+    const next: HandleRec = { ...rec };
+    if (nb) next.broken = nb; else delete next.broken;
+    await this.ctx.storage.put("handle", next);
   }
 
   /** First claim wins; a re-claim (to change the webhook) needs the same owner key. */
@@ -707,10 +778,14 @@ export class Room extends DurableObject<Env> {
     if (rec && rec.keyHash !== h) return err(409, "taken", `@${handle} is already claimed by another Nota.`);
     const storedHook = rec ? nextHandleHook(rec.hook, hook) : hook;
     const next: HandleRec = rec
-      ? { ...rec, hook: storedHook, updatedAt: now }
-      : { handle, keyHash: h, hook: storedHook, invites: [], inbound: [], claimedAt: now, updatedAt: now };
+      ? { ...rec, hook: storedHook, updatedAt: now, lastOwnerCall: now }
+      : { handle, keyHash: h, hook: storedHook, invites: [], inbound: [], claimedAt: now, updatedAt: now, lastOwnerCall: now };
+    if (hook) {
+      delete next.broken; // `nota webhook set` (a re-claim with a hook) clears the flag and the cached ping
+      await this.ctx.storage.delete("ping:h");
+    }
     await this.ctx.storage.put("handle", next);
-    return { http: 200, body: { ok: true, status: rec ? "updated" : "claimed", handle, webhook: !!storedHook } };
+    return { http: 200, body: { ok: true, status: rec ? "updated" : "claimed", handle, webhook: !!storedHook, ...Room.handleFlag(next) } };
   }
 
   async handleRelease(key: unknown): Promise<Reply> {
@@ -726,7 +801,7 @@ export class Room extends DurableObject<Env> {
     const now = Date.now();
     const invites = rec.invites.filter((x) => x.exp > now);
     if (invites.length !== rec.invites.length) await this.ctx.storage.put("handle", { ...rec, invites });
-    return { http: 200, body: { ok: true, status: "invites", handle: rec.handle, invites: [...invites].reverse(), now } };
+    return { http: 200, body: { ok: true, status: "invites", handle: rec.handle, invites: [...invites].reverse(), now, ...Room.handleFlag(rec) } };
   }
 
   async handleDismiss(key: unknown, room: unknown): Promise<Reply> {
@@ -734,7 +809,7 @@ export class Room extends DurableObject<Env> {
     if ("http" in rec) return rec;
     const invites = rec.invites.filter((x) => x.room !== String(room ?? "").toUpperCase());
     await this.ctx.storage.put("handle", { ...rec, invites });
-    return { http: 200, body: { ok: true, status: "dismissed", left: invites.length } };
+    return { http: 200, body: { ok: true, status: "dismissed", left: invites.length, ...Room.handleFlag(rec) } };
   }
 
   /** Called by a room: does this owner key hold this handle? (No details either way.) */
@@ -744,9 +819,9 @@ export class Room extends DurableObject<Env> {
   }
 
   /** Called by a room. Stores the invite if the handle is claimed; returns the hook to wake (if any). */
-  async handleAddInvite(inv: Invite): Promise<{ registered: boolean; stored: boolean; hook: Hook | null }> {
+  async handleAddInvite(inv: Invite): Promise<{ registered: boolean; stored: boolean; hook: Hook | null; broken: boolean }> {
     const rec = await this.hrec();
-    if (!rec) return { registered: false, stored: false, hook: null };
+    if (!rec) return { registered: false, stored: false, hook: null, broken: false };
     const now = Date.now();
     const inbound = rec.inbound.filter((t) => now - t < 3600_000);
     const flood = inbound.length >= HANDLE_INBOUND_PER_HOUR;
@@ -754,7 +829,7 @@ export class Room extends DurableObject<Env> {
       inbound.push(now);
       await this.ctx.storage.put("handle", { ...rec, inbound, invites: addInvite(rec.invites, inv, now) });
     }
-    return { registered: true, stored: !flood, hook: flood ? null : rec.hook };
+    return { registered: true, stored: !flood, hook: flood ? null : rec.hook, broken: !!rec.broken };
   }
 
   async testDestroy(): Promise<Reply> {

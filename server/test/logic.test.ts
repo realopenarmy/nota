@@ -8,6 +8,8 @@ import {
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus,
   nextHandleHook, normalizeHandle, validOwnerKey, webhookLogLine, webhookOk,
   PING_REUSE_BAD_MS, PING_REUSE_OK_MS, pingReusable, pingVerdict, wakeResult,
+  RELEASE_MIN_REJECTIONS, RELEASE_MIN_SPAN_MS, RELEASE_STATUSES, OWNER_CALL_WRITE_MS,
+  brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, type Broken,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -245,4 +247,73 @@ test("pingReusable: reuse per hook, short reuse after a failure, a new hook ping
   assert.equal(pingReusable(rec("rejected"), "h1", PING_REUSE_BAD_MS), false);
   assert.equal(pingReusable(rec("pending"), "h1", WEBHOOK_TIMEOUT_MS), true);
   assert.equal(pingReusable(rec("pending"), "h1", WEBHOOK_TIMEOUT_MS + 60_000), false);
+});
+
+const DAY = 24 * 3600_000;
+function run(statuses: Array<[number | "timeout" | "error", number]>, start: Broken | null = null): Broken | null {
+  let b: Broken | null = start;
+  for (const [st, t] of statuses) {
+    const n = nextBroken(b, st, t);
+    if (n !== undefined) b = n;
+  }
+  return b;
+}
+
+test("release thresholds are the documented constants", () => {
+  assert.deepEqual([...RELEASE_STATUSES], [401, 403, 404, 410]);
+  assert.equal(RELEASE_MIN_REJECTIONS, 3);
+  assert.equal(RELEASE_MIN_SPAN_MS, 7 * DAY);
+});
+
+test("nextBroken: refusals set the flag, 2xx clears it, timeouts and 5xx change nothing", () => {
+  assert.equal(nextBroken(null, 200, 1), undefined); // nothing to clear
+  assert.equal(nextBroken(null, "timeout", 1), undefined);
+  assert.equal(nextBroken(null, 503, 1), undefined);
+  assert.equal(nextBroken(null, 429, 1), undefined);
+  assert.equal(nextBroken(null, 408, 1), undefined);
+  const b = nextBroken(null, 401, 10)!;
+  assert.deepEqual(brokenView(b), { since: 10, at: 10, count: 1, http: 401 });
+  assert.equal(b.relCount, 1);
+  const b2 = nextBroken(b, 400, 20)!; // flags, but doesn't count toward release
+  assert.equal(b2.count, 2);
+  assert.equal(b2.relCount, 1);
+  assert.equal(b2.http, 400);
+  assert.equal(nextBroken(b2, "timeout", 30), undefined);
+  assert.equal(nextBroken(b2, 500, 30), undefined);
+  assert.equal(nextBroken(b2, 204, 40), null);
+  assert.ok(isRefusal(404) && isRefusal(410) && !isRefusal(429) && !isRefusal(500) && !isRefusal("timeout"));
+});
+
+test("shouldRelease: 3 counted refusals over 7 days, no 2xx, no owner call (time faked)", () => {
+  const t0 = 1_000_000;
+  // three 401s across exactly 7 days, owner last seen before the run: released
+  const b = run([[401, t0], [404, t0 + 3 * DAY], [410, t0 + 7 * DAY]]);
+  assert.equal(shouldRelease(b, t0 - 1), true);
+  assert.equal(shouldRelease(b, undefined), true);
+  // the owner's Nota called after the first refusal: never released
+  assert.equal(shouldRelease(b, t0), false);
+  assert.equal(shouldRelease(b, t0 + 5 * DAY), false);
+  // too early: 3 refusals within 7 days
+  assert.equal(shouldRelease(run([[401, t0], [401, t0 + DAY], [401, t0 + 7 * DAY - 1]]), 0), false);
+  // too few: 2 refusals over 10 days
+  assert.equal(shouldRelease(run([[401, t0], [401, t0 + 10 * DAY]]), 0), false);
+  // a 2xx in between resets the run
+  assert.equal(shouldRelease(run([[401, t0], [401, t0 + 2 * DAY], [200, t0 + 3 * DAY], [401, t0 + 4 * DAY], [401, t0 + 8 * DAY]]), 0), false);
+  // timeouts and 5xx never count
+  assert.equal(shouldRelease(run([[401, t0], ["timeout", t0 + 3 * DAY], [503, t0 + 5 * DAY], [401, t0 + 8 * DAY]]), 0), false);
+  // other 4xx (400, 429) flag but don't count
+  assert.equal(shouldRelease(run([[401, t0], [400, t0 + 3 * DAY], [429, t0 + 5 * DAY], [401, t0 + 8 * DAY]]), 0), false);
+  // counted span starts at the first counted refusal, not at a 400
+  assert.equal(shouldRelease(run([[400, t0], [401, t0 + 2 * DAY], [401, t0 + 5 * DAY], [401, t0 + 8 * DAY]]), 0), false);
+  assert.equal(shouldRelease(run([[400, t0], [401, t0 + 2 * DAY], [401, t0 + 5 * DAY], [401, t0 + 9 * DAY]]), 0), true);
+  assert.equal(shouldRelease(null, 0), false);
+});
+
+test("ownerCallNeedsWrite: hourly, but always the first call after a run began", () => {
+  const b = run([[401, 5000]])!;
+  assert.equal(ownerCallNeedsWrite(undefined, null, 1), true);
+  assert.equal(ownerCallNeedsWrite(1000, null, 1000 + OWNER_CALL_WRITE_MS - 1), false);
+  assert.equal(ownerCallNeedsWrite(1000, null, 1000 + OWNER_CALL_WRITE_MS), true);
+  assert.equal(ownerCallNeedsWrite(4000, b, 6000), true);
+  assert.equal(ownerCallNeedsWrite(5500, b, 6000), false);
 });

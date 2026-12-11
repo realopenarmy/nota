@@ -171,6 +171,9 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     files = [str(f) for f in (res.get("files") or [])]
     out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint")}
     out["command"] = cmd
+    if cmd != "event" and out.get("status") != "ignored":
+        # alerts_broken / alerts_hint / handle_notice for the playbook (not in a routine run: it can't repair itself)
+        out.update(shared.pending_notices())
     out["images"] = images
     out["image"] = images[0] if images else None
     out["files"] = files

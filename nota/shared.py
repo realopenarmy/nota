@@ -200,6 +200,146 @@ def _version() -> str:
     return (HOME / "VERSION").read_text().strip()
 
 
+# ---------- self-repair flag and handle re-claim ----------
+# The server flags a hook that refused a wake or ping (HTTP 4xx) and returns `alerts_broken` on this Nota's
+# own authenticated calls (handle calls with the owner key, room calls with the player token). The flag is kept in
+# state/shared/alerts.json and surfaced on the next command output (again after ALERTS_RESURFACE_S, or when a new
+# run of failures starts) so the playbook can repair turn alerts. A 2xx ping, an answer without the flag from the
+# same source, or `nota webhook set` clears it. If the server auto-released this Nota's handle (its alerts were
+# refused for a week with no sign of life), the next handle call re-claims it if it's still free.
+
+ALERTS_RESURFACE_S = 12 * 3600
+RELEASED_NOTE = ("Your X handle @{h} was released after your turn alerts kept failing for over a week, "
+                 "so I claimed it again. Friends can invite you as before.")
+TAKEN_NOTE = ("Your X handle @{h} was released after your turn alerts kept failing for over a week, and another "
+              "Nota has claimed it since. Invites are off; tell me another handle to turn them back on.")
+
+
+def alerts_file() -> Path:
+    return shared_dir() / "alerts.json"
+
+
+def load_alerts() -> dict:
+    f = alerts_file()
+    if not f.exists():
+        return {}
+    try:
+        d = json.loads(f.read_text())
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _save_alerts(d: dict) -> None:
+    f = alerts_file()
+    if not d:
+        f.unlink(missing_ok=True)
+        return
+    write_atomic(f, d)
+    os.chmod(f, 0o600)
+
+
+def _alerts_source(path: str) -> str | None:
+    parts = path.strip("/").split("/")
+    if len(parts) >= 3 and parts[0] == "handles":
+        return "handle"
+    if len(parts) >= 3 and parts[0] == "rooms":
+        return f"room:{parts[1].upper()}"
+    return None
+
+
+def clear_alerts_flag() -> None:
+    d = load_alerts()
+    if d.pop("flag", None) is not None or d.pop("surfaced", None) is not None:
+        _save_alerts(d)
+
+
+def _note_alerts(path: str, code: int, body) -> None:
+    src = _alerts_source(path)
+    if src is None or not isinstance(body, dict):
+        return
+    flag = body.get("alerts_broken")
+    d = load_alerts()
+    if isinstance(flag, dict):
+        info = {k: flag.get(k) for k in ("scope", "since", "at", "count", "http")}
+        if d.get("flag") != {"source": src, "info": info}:
+            d["flag"] = {"source": src, "info": info}
+            _save_alerts(d)
+        return
+    cur = d.get("flag")
+    if not cur or code >= 400 or not body.get("ok"):
+        return
+    if body.get("status") == "ping" and body.get("webhook_ok") is True or cur.get("source") == src:
+        clear_alerts_flag()
+
+
+def _alerts_hint(info: dict) -> str:
+    n = info.get("count") or 1
+    when = ""
+    if isinstance(info.get("since"), (int, float)):
+        when = " since " + time.strftime("%b %-d %H:%M UTC", time.gmtime(info["since"] / 1000))
+    return (f"Turn alerts are failing: the routine link was refused (HTTP {info.get('http')}) "
+            f"{n} time{'s' if n != 1 else ''}{when}. Repair them as the playbook's Self-repair section says.")
+
+
+def _note_handle(text: str) -> None:
+    d = load_alerts()
+    d["notice"] = text
+    _save_alerts(d)
+
+
+def _reclaimable(path: str, body: dict) -> bool:
+    h = load_handle()
+    if not h or body.get("owner_key") != h["owner_key"]:
+        return False
+    parts = path.strip("/").split("/")
+    return len(parts) == 3 and parts[0] == "handles" and parts[1] == h["handle"] and parts[2] not in ("claim", "release")
+
+
+def _reclaim_handle() -> bool:
+    """The server no longer knows this Nota's handle (auto-released). Claim it again with the same key."""
+    d = load_handle()
+    if not d:
+        return False
+    code, body = _http(f"/handles/{d['handle']}/claim", {"owner_key": d["owner_key"], **_hook_fields()},
+                       retry=False, server=d.get("server"))
+    if code == 409:
+        handle_file().unlink(missing_ok=True)
+        _mark_handle_offer("asked")
+        _note_handle(TAKEN_NOTE.format(h=d["handle"]))
+        return False
+    if code >= 400:
+        return False
+    _note_handle(RELEASED_NOTE.format(h=d["handle"]))
+    _note_alerts(f"/handles/{d['handle']}/claim", code, body)
+    return True
+
+
+def pending_notices() -> dict:
+    """Fields to add to a command's output: alerts_broken + alerts_hint (once per run of failures, again after
+    ALERTS_RESURFACE_S) and handle_notice (once)."""
+    d = load_alerts()
+    if not d:
+        return {}
+    out: dict = {}
+    changed = False
+    flag = d.get("flag")
+    if flag:
+        info = flag.get("info") or {}
+        seen = d.get("surfaced") or {}
+        if seen.get("since") != info.get("since") or time.time() - float(seen.get("at") or 0) >= ALERTS_RESURFACE_S:
+            out["alerts_broken"] = info
+            out["alerts_hint"] = _alerts_hint(info)
+            d["surfaced"] = {"since": info.get("since"), "at": time.time()}
+            changed = True
+    if d.get("notice"):
+        out["handle_notice"] = d.pop("notice")
+        changed = True
+    if changed:
+        _save_alerts(d)
+    return out
+
+
 # ---------- webhook ping (is the saved link still alive?) ----------
 # The server sends {"type": "ping"} to the hook it has for this Nota (the handle's, else a room's) and reports
 # the HTTP status. A ping wakes the routine once; `nota event` ignores it, so the run ends quietly. The server
@@ -290,6 +430,9 @@ def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
             return {"status": "rejected", "message": "Use --handle-offer asked or skipped."}
         _mark_handle_offer(handle_offer)
     hook = load_webhook()
+    # ping first: it may re-claim (or lose) an auto-released handle
+    pr = ping_webhook() if (ping and hook) else {"webhook_ok": None, "webhook_check": "not_checked",
+                                                   "webhook_http": None, "webhook_checked_via": None}
     rec = load_handle()
     offer = "set" if rec else (load_setup().get("handle_offer") or "pending")
     if offer not in OFFER_STATES:
@@ -303,9 +446,21 @@ def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
             host = hook["url"].split("/")[2]
         except IndexError:
             host = None
-    pr = ping_webhook() if (ping and hook) else {"webhook_ok": None, "webhook_check": "not_checked",
-                                                   "webhook_http": None, "webhook_checked_via": None}
     hint = _ping_hint(pr["webhook_check"], pr["webhook_http"]) if pr["webhook_ok"] is False else None
+    if pr["webhook_ok"] is True:
+        clear_alerts_flag()
+    local = (load_alerts().get("flag") or {}).get("info") if hook else None
+    alerts = None
+    if pr["webhook_ok"] is False:
+        alerts = {**(local or {}), "check": pr["webhook_check"], "http": pr["webhook_http"] or (local or {}).get("http"),
+                  "scope": (local or {}).get("scope") or pr["webhook_checked_via"]}
+    elif local and pr["webhook_ok"] is not True:
+        alerts = local
+    notice = load_alerts().get("notice")
+    if notice:
+        d = load_alerts()
+        d.pop("notice", None)
+        _save_alerts(d)
     parts = [("Turn alerts look broken." if pr["webhook_ok"] is False else "Turn alerts are on.") if hook
              else "Turn alerts are off."]
     if rec:
@@ -319,7 +474,9 @@ def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
         "url_host": host,
         "key": bool(hook and hook.get("key")),
         **pr,
-        "webhook_hint": hint,
+        "webhook_hint": hint or (_alerts_hint(alerts) if alerts and alerts.get("count") else None),
+        "alerts_broken": alerts,
+        "handle_notice": notice,
         "handle": f"@{rec['handle']}" if rec else None,
         "handle_offer": offer,
         "ask_handle": ask,
@@ -417,6 +574,18 @@ def current_room(chat: str) -> str | None:
 # ---------- HTTP ----------
 
 def call(path: str, body: dict, retry: bool = True, server: str | None = None, extra_headers: dict | None = None) -> tuple[int, dict]:
+    """POST JSON to the server (see _http), then note the self-repair flag in the answer, and re-claim this
+    Nota's handle once if the server says the owner key no longer holds it (it was auto-released)."""
+    code, body_out = _http(path, body, retry, server, extra_headers)
+    _note_alerts(path, code, body_out)
+    if code == 401 and isinstance(body_out, dict) and body_out.get("status") == "bad_key" and _reclaimable(path, body):
+        if _reclaim_handle():
+            code, body_out = _http(path, body, retry, server, extra_headers)
+            _note_alerts(path, code, body_out)
+    return code, body_out
+
+
+def _http(path: str, body: dict, retry: bool = True, server: str | None = None, extra_headers: dict | None = None) -> tuple[int, dict]:
     """POST JSON. Returns (http status, body). One retry: always for safe calls (retry=True),
     and only on a refused/unreachable connection for calls that change the game."""
     url = (server or server_url()) + path
@@ -961,6 +1130,7 @@ def scores(chat: str) -> dict:
 
 def set_webhook(chat: str | None, url: str | None, key: str | None) -> dict:
     save_webhook(url, key)
+    clear_alerts_flag()  # the server clears its flag on the re-registered hooks too
     pushed = []
     for f in shared_dir().glob("*.json"):
         if f.name in CONFIG_FILES:

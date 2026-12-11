@@ -248,6 +248,68 @@ export function pingVerdict(result: WakeResult | "pending" | "not_checked"): boo
   return null;
 }
 
+// ---------- self-repair flag and cautious handle release ----------
+
+/** A run of rejected wakes or pings on one hook (handle record or room player). Cleared by any 2xx. */
+export interface Broken {
+  since: number; at: number; count: number; http: number;
+  /** The part of the run that counts toward releasing a handle (RELEASE_STATUSES only). */
+  relSince: number | null; relAt: number | null; relCount: number;
+}
+
+/** Only these refusals count toward an automatic handle release. Timeouts, 5xx, 408 and 429 never do. */
+export const RELEASE_STATUSES: readonly number[] = [401, 403, 404, 410];
+/** Release a handle after at least this many counted refusals... */
+export const RELEASE_MIN_REJECTIONS = 3;
+/** ...spread over at least this long (first to last counted refusal), with no 2xx and no owner-key call since the first. */
+export const RELEASE_MIN_SPAN_MS = 7 * 24 * 3600_000;
+/** lastOwnerCall is rewritten at most this often (it only has to be precise against a 7-day window). */
+export const OWNER_CALL_WRITE_MS = 3600_000;
+
+/** A refusal that sets the alerts_broken flag: 4xx except 408 (timeout) and 429 (rate limit). */
+export function isRefusal(status: HookStatus): boolean {
+  return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/**
+ * The next flag after one wake or ping. Returns null to clear it (2xx), the updated run for a refusal, and
+ * undefined for "no change" (timeouts, network errors, 5xx, 408, 429).
+ */
+export function nextBroken(prev: Broken | null | undefined, status: HookStatus, now: number): Broken | null | undefined {
+  if (typeof status === "number" && webhookOk(status)) return prev ? null : undefined;
+  if (!isRefusal(status)) return undefined;
+  const http = status as number;
+  const b: Broken = prev
+    ? { ...prev, at: now, count: prev.count + 1, http }
+    : { since: now, at: now, count: 1, http, relSince: null, relAt: null, relCount: 0 };
+  if (RELEASE_STATUSES.includes(http)) {
+    b.relSince = b.relSince ?? now;
+    b.relAt = now;
+    b.relCount += 1;
+  }
+  return b;
+}
+
+/** Release only after RELEASE_MIN_REJECTIONS counted refusals over RELEASE_MIN_SPAN_MS with no owner-key call since the first. */
+export function shouldRelease(b: Broken | null | undefined, lastOwnerCall: number | null | undefined): boolean {
+  if (!b || b.relSince === null || b.relAt === null) return false;
+  if (b.relCount < RELEASE_MIN_REJECTIONS) return false;
+  if (b.relAt - b.relSince < RELEASE_MIN_SPAN_MS) return false;
+  return !((lastOwnerCall ?? 0) >= b.relSince);
+}
+
+/** Should this authenticated owner-key call rewrite lastOwnerCall? */
+export function ownerCallNeedsWrite(last: number | null | undefined, b: Broken | null | undefined, now: number): boolean {
+  if (last == null) return true;
+  if (b && b.relSince !== null && last < b.relSince) return true; // first call since the run began: always record
+  return now - last >= OWNER_CALL_WRITE_MS;
+}
+
+/** What a Nota sees about its own flag (no URL, no key). */
+export function brokenView(b: Broken | null | undefined): Record<string, unknown> | undefined {
+  return b ? { since: b.since, at: b.at, count: b.count, http: b.http } : undefined;
+}
+
 /** How long the ping caller waits for the answer before getting "pending" (the fetch keeps going). */
 export const PING_WAIT_MS = 4_000;
 /** Fresh pings allowed per hook record per rolling hour; past that the last result is returned. */

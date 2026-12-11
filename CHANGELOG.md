@@ -2,6 +2,15 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-11.2
+
+Nota now notices when its turn alerts start failing and repairs them on its own.
+
+- **Self-repair flag.** When a wake or ping to a handle's or player's hook is refused (HTTP 4xx), the server records when, how often and the last status. Every later answer to that Nota (handle calls with its owner key, room calls with its token) carries `alerts_broken`. The engine adds `alerts_broken` and `alerts_hint` to the next command output (once per run of failures, again after 12 hours), and `setup-status` reports it. A 2xx wake or ping, or `nota webhook set`, clears it. No extra wakes.
+- **Repair.** The playbook fixes it without asking: a missing "Nota turn alerts" routine is recreated, registered and tested; a routine that's on is re-registered and tested; a paused routine is never resumed on its own (Nota asks the owner first).
+- **Cautious handle release.** The server releases a claimed handle only after at least 3 refused wakes or pings (401, 403, 404 or 410) over at least 7 days, with no 2xx in between and no call from its Nota in that time. Timeouts and 5xx never count. Releasing drops the hook, key hash and pending invites. If the old Nota comes back, it claims the handle again if it's free and tells the owner (`handle_notice`).
+- **Server 2026-12-11.2.** Needs a deploy of `nota-server`. Older Notas ignore the new fields.
+
 ## 2026-12-11.1
 
 Nota now checks that its turn-alert link still works, and fixes a dead one during setup.
