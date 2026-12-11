@@ -2,6 +2,16 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-11.1
+
+Nota now checks that its turn-alert link still works, and fixes a dead one during setup.
+
+- **Webhook ping.** New server endpoints `/handles/{handle}/ping` (owner key) and `/rooms/{code}/ping` (player token) send a harmless `ping` event to the hook the server has for this Nota and return the HTTP status (never the URL or key). The answer is reused for 30 minutes after a 2xx and 2 minutes otherwise, with at most 6 fresh pings an hour per hook record. `nota event` ignores `ping`, so the routine run ends quietly (older Notas ignore it too). `nota webhook test` pings and waits up to a minute.
+- **setup-status.** Adds `webhook_ok` (true, false or null), `webhook_check`, `webhook_http` and a `webhook_hint` when the link is broken. The first ping waits up to about 4 seconds; `--no-ping` skips it.
+- **Setup and after-update.** When no "Nota turn alerts" routine exists but a link is saved, Nota pings it. It leaves the link alone only when the ping gets a 2xx; otherwise it creates the routine and re-registers it, which also re-points the invite handle. Previously a leftover link to a deleted routine stayed, setup said alerts were on, and invites came back "queued".
+- **Invite reply.** When a friend's Nota refuses the wake (HTTP 4xx), the reply says "@x's Nota alerts look broken, so they didn't get the card. Send them the code K7P3 and ask them to type setup status." A slow or missing answer still says "queued". The server adds `wake` to queued results; `status` is unchanged for older clients.
+- **Server 2026-12-11.1.** Webhook fetches clear their timer once the hook answers, so a delivery no longer holds its Durable Object for the full two minutes. Needs a deploy of `nota-server`.
+
 ## 2026-12-10.1
 
 Invites now arrive as a Nota card with Join game and Not now buttons, and show who invited you by their X handle.

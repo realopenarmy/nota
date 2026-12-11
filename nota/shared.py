@@ -200,8 +200,91 @@ def _version() -> str:
     return (HOME / "VERSION").read_text().strip()
 
 
-def setup_status(handle_offer: str | None = None) -> dict:
-    """Webhook and handle flags (never the keys), and whether to ask the owner to opt in to invites."""
+# ---------- webhook ping (is the saved link still alive?) ----------
+# The server sends {"type": "ping"} to the hook it has for this Nota (the handle's, else a room's) and reports
+# the HTTP status. A ping wakes the routine once; `nota event` ignores it, so the run ends quietly. The server
+# reuses the answer (30 min after a 2xx, 2 min otherwise) and allows 6 fresh pings an hour per hook record.
+
+PING_POLL_S = 5.0
+
+
+def _ping_target() -> tuple[str, dict, str | None, str] | None:
+    """(path, body, server, via) for the hook the server would wake. The handle first: that's what invites use."""
+    d = load_handle()
+    if d:
+        return f"/handles/{d['handle']}/ping", {"owner_key": d["owner_key"]}, d.get("server"), "handle"
+    for f in sorted(shared_dir().glob("*.json")):
+        if f.name in CONFIG_FILES:
+            continue
+        try:
+            rec = json.loads(f.read_text())
+        except ValueError:
+            continue
+        if rec.get("room") and rec.get("token"):
+            return f"/rooms/{rec['room']}/ping", {"token": rec["token"]}, rec.get("server"), "room"
+    return None
+
+
+def _ping_hint(check: str, http: int | None) -> str | None:
+    code = f" (HTTP {http})" if http else ""
+    if check == "rejected":
+        return (f"Turn alerts look broken: the saved routine link was refused{code}. Create the Nota turn alerts "
+                "routine again and save its link with nota webhook set.")
+    if check == "failed":
+        return (f"Turn alerts look broken: the saved routine link didn't answer properly{code}. If no Nota turn "
+                "alerts routine exists, create it again and save its link with nota webhook set.")
+    if check == "no_hook":
+        return "The server has no turn-alert link for this Nota. Save the routine's link with nota webhook set."
+    return None
+
+
+def ping_webhook(wait_s: float = 0.0) -> dict:
+    """Ask the server to ping this Nota's registered hook. webhook_ok: True (2xx), False (refused, broken or
+    missing), None (not answered yet, not checked, or no way to check). wait_s > 0 asks again until it's known."""
+    out = {"webhook_ok": None, "webhook_check": "not_checked", "webhook_http": None, "webhook_checked_via": None}
+    if not load_webhook():
+        return out
+    t = _ping_target()
+    if not t:
+        return out
+    path, body, server, via = t
+    out["webhook_checked_via"] = via
+    deadline = time.monotonic() + max(0.0, wait_s)
+    while True:
+        try:
+            code, res = call(path, body, retry=False, server=server)
+        except ServerError:
+            out["webhook_check"] = "unreachable"
+            return out
+        if code >= 400 or res.get("status") != "ping":
+            # old server (404), wrong owner key or gone room (401/404), rate limit (429): can't tell
+            return out
+        out.update(webhook_ok=res.get("webhook_ok"), webhook_check=str(res.get("result") or "not_checked"),
+                   webhook_http=res.get("http"))
+        if out["webhook_ok"] is not None or time.monotonic() + PING_POLL_S > deadline:
+            return out
+        time.sleep(PING_POLL_S)
+
+
+def webhook_test(wait_s: float = 60.0) -> dict:
+    """`nota webhook test`: ping and wait (up to wait_s) for the answer."""
+    if not load_webhook():
+        return {"status": "ok", "webhook": False, "webhook_ok": None, "webhook_check": "not_checked",
+                "message": "Turn alerts are off."}
+    r = ping_webhook(wait_s)
+    hint = _ping_hint(r["webhook_check"], r["webhook_http"])
+    if r["webhook_ok"]:
+        msg = "Turn alerts work."
+    elif hint:
+        msg = hint
+    else:
+        msg = "Couldn't confirm turn alerts yet."
+    return {"status": "ok", "webhook": True, **r, "message": msg}
+
+
+def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
+    """Webhook and handle flags (never the keys), whether the saved link answers a ping, and whether to ask
+    the owner to opt in to invites. The ping costs up to ~4 s on the first call; later calls reuse its answer."""
     if handle_offer is not None:
         if handle_offer not in ("asked", "skipped"):
             return {"status": "rejected", "message": "Use --handle-offer asked or skipped."}
@@ -220,7 +303,11 @@ def setup_status(handle_offer: str | None = None) -> dict:
             host = hook["url"].split("/")[2]
         except IndexError:
             host = None
-    parts = ["Turn alerts are on." if hook else "Turn alerts are off."]
+    pr = ping_webhook() if (ping and hook) else {"webhook_ok": None, "webhook_check": "not_checked",
+                                                   "webhook_http": None, "webhook_checked_via": None}
+    hint = _ping_hint(pr["webhook_check"], pr["webhook_http"]) if pr["webhook_ok"] is False else None
+    parts = [("Turn alerts look broken." if pr["webhook_ok"] is False else "Turn alerts are on.") if hook
+             else "Turn alerts are off."]
     if rec:
         parts.append(f"Invites are on for @{rec['handle']}.")
     else:
@@ -231,6 +318,8 @@ def setup_status(handle_offer: str | None = None) -> dict:
         "webhook": bool(hook),
         "url_host": host,
         "key": bool(hook and hook.get("key")),
+        **pr,
+        "webhook_hint": hint,
         "handle": f"@{rec['handle']}" if rec else None,
         "handle_offer": offer,
         "ask_handle": ask,
@@ -926,7 +1015,8 @@ def invite(chat: str, raw: list[str]) -> dict:
         return _res("rejected", body.get("message", "The server said no."))
     res = body.get("results") or []
     sent = [f"@{r['handle']}" for r in res if r["status"] == "sent"]
-    queued = [f"@{r['handle']}" for r in res if r["status"] == "queued"]
+    rejected = [f"@{r['handle']}" for r in res if r["status"] == "queued" and r.get("wake") == "rejected"]
+    queued = [f"@{r['handle']}" for r in res if r["status"] == "queued" and r.get("wake") != "rejected"]
     busy = [f"@{r['handle']}" for r in res if r["status"] == "busy"]
     unset = [f"@{r['handle']}" for r in res if r["status"] == "not_set_up"]
     bad = [str(b) if str(b).startswith("@") else f"@{b}" for b in body.get("bad") or []]
@@ -936,6 +1026,10 @@ def invite(chat: str, raw: list[str]) -> dict:
     if queued:
         parts.append(f"Invite{'s' if len(queued) > 1 else ''} queued for {_join_names(queued)}. "
                      f"They can type invites or join {code}.")
+    if rejected:
+        who = f"{rejected[0]}'s Nota alerts look" if len(rejected) == 1 else f"Nota alerts for {_join_names(rejected)} look"
+        parts.append(f"{who} broken, so they didn't get the card. "
+                     f"Send them the code {code} and ask them to type setup status.")
     if busy:
         parts.append(f"Couldn't reach {_join_names(busy)}'s Nota just now. Send them the code {code}.")
     if unset:
@@ -944,7 +1038,7 @@ def invite(chat: str, raw: list[str]) -> dict:
     if bad:
         parts.append(f"{_join_names(bad)} {'isn' if len(bad) == 1 else 'aren'}'t X handles.")
     fp = _fingerprint(body["state"]) if isinstance(body.get("state"), dict) else None
-    return _res("invited", " ".join(parts), room=code, sent=len(sent), queued=len(queued),
+    return _res("invited", " ".join(parts), room=code, sent=len(sent), queued=len(queued), rejected=len(rejected),
                 **({"fingerprint": fp} if fp else {}))
 
 
@@ -1051,6 +1145,15 @@ EVENT_TYPES = {"your_turn", "one_minute_left", "turn_skipped", "game_over", "gam
                "player_left", "invited", "room_closed"}
 
 
+def _is_ping(raw: str) -> bool:
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return False
+    ev = d.get("nota_event", d) if isinstance(d, dict) else None
+    return isinstance(ev, dict) and ev.get("type") == "ping"
+
+
 def _parse_event(raw: str) -> dict | None:
     try:
         d = json.loads(raw)
@@ -1097,6 +1200,8 @@ def _chat_for_room(room: str, preferred: str) -> str | None:
 def event(chat: str, raw: str) -> dict:
     """Handle a webhook wake. The payload only says *what* happened; the text and board always come
     from a fresh, authenticated read of the room, so a forged payload can't make Nota post anything new."""
+    if _is_ping(raw):
+        return _res("ignored", "", ping=True)  # setup check from the server: nothing to post
     ev = _parse_event(raw)
     if not ev:
         return _res("ignored", "")

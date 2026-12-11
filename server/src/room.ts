@@ -10,6 +10,8 @@ import {
   NORMAL_TURN_MS, FAST_TURN_MS, GRACE_MS,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
   normalizeHandle, validOwnerKey, webhookLogLine, webhookOk, type Invite,
+  PING_WAIT_MS, PINGS_PER_HOUR, pingReusable, pingVerdict, wakeResult,
+  type HookOutcome, type HookStatus, type PingRec, type WakeResult,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -202,30 +204,40 @@ export class Room extends DurableObject<Env> {
     player_left: "A player left",
     room_closed: "The room was closed",
     invited: "You were invited to a shared game",
+    ping: "setup check, nothing to post",
   };
 
-  private static async post(hook: Hook, event: Record<string, unknown>, attempts = 2, timeoutMs = WEBHOOK_TIMEOUT_MS): Promise<boolean> {
+  private static async post(hook: Hook, event: Record<string, unknown>, attempts = 2, timeoutMs = WEBHOOK_TIMEOUT_MS): Promise<HookOutcome> {
     const body = JSON.stringify({
       context: `Nota shared game ${event.room}: ${Room.CONTEXT[event.type as string] ?? event.type}. Pass this whole JSON body to nota event.`,
       nota_event: event,
     });
     const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": String(event.id), "user-agent": "nota-server" };
     if (hook.key) headers.authorization = `Bearer ${hook.key}`;
+    let last: HookOutcome = { ok: false, status: "error" };
     for (let attempt = 0; attempt < attempts; attempt++) {
       const started = Date.now();
+      // A plain timer that is cleared, not AbortSignal.timeout: that one kept the object alive for the full
+      // WEBHOOK_TIMEOUT_MS even after the hook had answered.
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(new DOMException("timeout", "TimeoutError")), timeoutMs);
       try {
-        const res = await fetch(hook.url, { method: "POST", headers, body, signal: AbortSignal.timeout(timeoutMs) });
+        const res = await fetch(hook.url, { method: "POST", headers, body, signal: ctl.signal });
+        res.body?.cancel().catch(() => undefined);
         const ok = webhookOk(res.status);
         console.log(webhookLogLine({ type: event.type, room: event.room, status: res.status, durationMs: Date.now() - started, ok }));
-        if (ok) return true;
-        if (res.status < 500) return false; // 4xx: the hook rejected it; don't retry
+        last = { ok, status: res.status };
+        if (ok || res.status < 500) return last; // 4xx: the hook rejected it; don't retry
       } catch (err) {
         const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
-        const status = name === "TimeoutError" || name === "AbortError" ? "timeout" : "error";
+        const status: HookStatus = name === "TimeoutError" || name === "AbortError" ? "timeout" : "error";
         console.log(webhookLogLine({ type: event.type, room: event.room, status, durationMs: Date.now() - started, ok: false }));
+        last = { ok: false, status };
+      } finally {
+        clearTimeout(timer);
       }
     }
-    return false;
+    return last;
   }
 
   /** Throwaway object name for a webhook job. Room codes are 4 chars; handles start with @. */
@@ -235,7 +247,7 @@ export class Room extends DurableObject<Env> {
   }
 
   // Run the fetch on this (delivery) object. waitUntil keeps it going if the room stops awaiting.
-  async hookDeliver(hook: Hook, event: Record<string, unknown>): Promise<boolean> {
+  async hookDeliver(hook: Hook, event: Record<string, unknown>): Promise<HookOutcome> {
     const p = Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS);
     this.ctx.waitUntil(p.then(() => undefined));
     return p;
@@ -606,16 +618,67 @@ export class Room extends DurableObject<Env> {
       const event = { v: 1, type: "invited", handle: h, ...inv };
       // Quick 2xx check for "sent"; if it is still running after INVITE_WEBHOOK_WAIT_MS, say queued
       // but leave the same fetch going (do not abort — that would cancel the routine).
-      const delivered = res.hook ? await this.deliverInvite(res.hook, event) : false;
-      results.push({ handle: h, status: inviteResultStatus({ registered: res.registered, stored: res.stored, delivered }) });
+      // `status` stays sent/queued/busy/not_set_up for old clients; `wake` says why a stored invite is queued.
+      const wake: WakeResult | null = !res.stored ? null : res.hook ? await this.deliverInvite(res.hook, event) : "no_hook";
+      const status = inviteResultStatus({ registered: res.registered, stored: res.stored, delivered: wake === "ok" });
+      results.push({ handle: h, status, ...(wake && status === "queued" ? { wake } : {}) });
     }
     return this.ok(me, "invited", { results, bad });
   }
 
-  private async deliverInvite(hook: Hook, event: Record<string, unknown>): Promise<boolean> {
+  private async deliverInvite(hook: Hook, event: Record<string, unknown>): Promise<WakeResult> {
     const task = this.hookStub(event.id).hookDeliver(hook, event);
     const raced = await firstSettledOrWait(task, INVITE_WEBHOOK_WAIT_MS);
-    return raced.timedOut ? false : raced.value;
+    return raced.timedOut ? "no_answer" : wakeResult(raced.value.status);
+  }
+
+  // ---------- webhook ping (setup check) ----------
+  // Sends a harmless {"type": "ping"} to a hook this caller registered and reports the HTTP status, never the
+  // URL or key. The answer is stored under `ping:<slot>` and reused for a while, so asking again (setup-status,
+  // `nota webhook test`) doesn't wake the routine again. At most PINGS_PER_HOUR fresh wakes per slot an hour.
+
+  private async pingHook(slot: string, hook: Hook | null, event: Record<string, unknown>): Promise<Reply> {
+    const view = (rec: Pick<PingRec, "result" | "http" | "at"> | null, extra: Record<string, unknown> = {}): Reply => {
+      const result = rec ? rec.result : "not_checked";
+      return { http: 200, body: { ok: true, status: "ping", result, http: rec?.http ?? null, at: rec?.at ?? null,
+        webhook_ok: pingVerdict(result), ...extra } };
+    };
+    if (!hook) return view({ result: "no_hook", http: null, at: Date.now() });
+    const key = `ping:${slot}`;
+    const now = Date.now();
+    const hookHash = await sha256(`${hook.url}\n${hook.key ?? ""}`);
+    const prev = (await this.ctx.storage.get<PingRec>(key)) ?? null;
+    if (pingReusable(prev, hookHash, now)) return view(prev, { cached: true });
+    const recent = (prev?.recent ?? []).filter((t) => now - t < 3600_000);
+    if (recent.length >= PINGS_PER_HOUR) {
+      return view(prev && prev.hook === hookHash ? prev : null, { cached: true, rate_limited: true });
+    }
+    const rec: PingRec = { hook: hookHash, at: now, result: "pending", http: null, recent: [...recent, now] };
+    await this.ctx.storage.put(key, rec);
+    const done = Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS).then(async (o) => {
+      const cur = await this.ctx.storage.get<PingRec>(key);
+      const next: PingRec = { ...(cur ?? rec), result: wakeResult(o.status), http: typeof o.status === "number" ? o.status : null };
+      if (cur && cur.at === rec.at) await this.ctx.storage.put(key, next);
+      return next;
+    });
+    this.ctx.waitUntil(done.then(() => undefined));
+    const raced = await firstSettledOrWait(done, PING_WAIT_MS);
+    return view(raced.timedOut ? rec : raced.value, { cached: false });
+  }
+
+  /** POST /rooms/{code}/ping: ping this player's own turn-alert hook. */
+  async ping(token: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    return this.pingHook(`p:${me.id}`, me.hook, { v: 1, type: "ping", id: `ping-${r.code}-${randHex(5)}`, room: r.code, at: Date.now() });
+  }
+
+  /** POST /handles/{handle}/ping: ping the hook stored with this handle (owner key). */
+  async handlePing(key: unknown): Promise<Reply> {
+    const rec = await this.hauth(key);
+    if ("http" in rec) return rec;
+    return this.pingHook("h", rec.hook, { v: 1, type: "ping", id: `ping-h-${randHex(5)}`, room: "PING", handle: rec.handle, at: Date.now() });
   }
 
   // ---------- handle records (objects named "@<handle>") ----------

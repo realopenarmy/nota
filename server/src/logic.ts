@@ -208,6 +208,10 @@ export function addInvite(list: Invite[], inv: Invite, now: number): Invite[] {
   return [...kept, inv].slice(-MAX_PENDING_INVITES);
 }
 
+/** What one webhook attempt came back with: an HTTP status, an abort after WEBHOOK_TIMEOUT_MS, or a network error. */
+export type HookStatus = number | "timeout" | "error";
+export interface HookOutcome { ok: boolean; status: HookStatus }
+
 /** HTTP 2xx: the only webhook response that counts as delivered. */
 export function webhookOk(status: number): boolean {
   return status >= 200 && status < 300;
@@ -219,6 +223,48 @@ export function nextHandleHook<T>(existing: T | null | undefined, incoming: T | 
 }
 
 export type InviteDelivery = "sent" | "queued" | "not_set_up" | "busy";
+
+/**
+ * How a wake went, for the inviter and for pings. "rejected": the hook answered 4xx (dead routine or wrong key,
+ * it will not work until the owner re-registers). "failed": 5xx or a network error. "no_answer": not answered yet
+ * (still running) or aborted after WEBHOOK_TIMEOUT_MS. "no_hook": nothing registered.
+ */
+export type WakeResult = "ok" | "rejected" | "failed" | "no_answer" | "no_hook";
+
+export function wakeResult(status: HookStatus | "pending" | null): WakeResult {
+  if (status === null) return "no_hook";
+  if (typeof status === "number") {
+    if (webhookOk(status)) return "ok";
+    return status >= 400 && status < 500 ? "rejected" : "failed";
+  }
+  if (status === "error") return "failed";
+  return "no_answer";
+}
+
+/** Ping verdict for setup: true only on 2xx, false when the hook is missing, rejected or broken, null while unknown. */
+export function pingVerdict(result: WakeResult | "pending" | "not_checked"): boolean | null {
+  if (result === "ok") return true;
+  if (result === "rejected" || result === "failed" || result === "no_hook") return false;
+  return null;
+}
+
+/** How long the ping caller waits for the answer before getting "pending" (the fetch keeps going). */
+export const PING_WAIT_MS = 4_000;
+/** Fresh pings allowed per hook record per rolling hour; past that the last result is returned. */
+export const PINGS_PER_HOUR = 6;
+/** A stored ping result is reused (no new wake) for this long: 30 min after a 2xx, 2 min after anything else. */
+export const PING_REUSE_OK_MS = 30 * 60_000;
+export const PING_REUSE_BAD_MS = 2 * 60_000;
+
+export interface PingRec { hook: string; at: number; result: WakeResult | "pending"; http: number | null; recent: number[] }
+
+/** Can a stored ping for this hook be reused instead of waking the routine again? */
+export function pingReusable(prev: PingRec | null | undefined, hookHash: string, now: number): boolean {
+  if (!prev || prev.hook !== hookHash) return false;
+  const age = now - prev.at;
+  if (prev.result === "pending") return age < WEBHOOK_TIMEOUT_MS + 15_000; // still in flight
+  return age < (prev.result === "ok" ? PING_REUSE_OK_MS : PING_REUSE_BAD_MS);
+}
 
 /** "sent" only after a 2xx wake; "queued" when the invite is stored but the wake failed or there is no hook. */
 export function inviteResultStatus(opts: { registered: boolean; stored: boolean; delivered: boolean }): InviteDelivery {

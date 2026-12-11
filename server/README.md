@@ -20,11 +20,13 @@ about 350 KB gzipped, the free limit is 3 MB) and checked with a substring searc
 | `/rooms/{code}/leave` | `token` | `left` (room deleted when the last player leaves) |
 | `/rooms/{code}/webhook` | `token`, `webhook?`, `key?` | update or clear this player's alert target |
 | `/rooms/{code}/start` | `token`, `length?` | host only, 2 to 8 players; `length` (3 to 10) sets this and later rounds |
-| `/rooms/{code}/invite` | `token`, `handles` (up to 5), `from_handle?` + `owner_key?` (the inviter's own claimed handle and key; when they match, each invite carries `fromHandle`) | any player, lobby or between rounds; `results`: each handle `sent` or `not_set_up`; `game_active`, `full`, 429 `invite_limit` (10 per room per hour) |
+| `/rooms/{code}/invite` | `token`, `handles` (up to 5), `from_handle?` + `owner_key?` (the inviter's own claimed handle and key; when they match, each invite carries `fromHandle`) | any player, lobby or between rounds; `results`: each handle `sent` (wake got 2xx within 5 s), `queued` (stored; plus `wake`: `rejected` 4xx, `no_answer`, `failed` 5xx/network, `no_hook`), `busy` or `not_set_up`; `game_active`, `full`, 429 `invite_limit` (10 per room per hour) |
+| `/rooms/{code}/ping` | `token` | ping this player's own turn-alert hook (see Pings) |
 | `/handles/{handle}/claim` | `owner_key`, `webhook?`, `key?` | `claimed` / `updated`; 409 `taken` if another key holds it |
 | `/handles/{handle}/invites` | `owner_key` | pending invites, newest first (`id`, `room`, `from`, `fromHandle?`, `length`, `at`, `exp`) |
 | `/handles/{handle}/dismiss` | `owner_key`, `room` | drop the invite to that room |
 | `/handles/{handle}/release` | `owner_key` | delete the handle record |
+| `/handles/{handle}/ping` | `owner_key` | ping the hook stored with this handle (see Pings) |
 
 Handle records live in the same Durable Object class as rooms, in objects named `@handle` (room codes can't
 contain `@`). The owner key is a random string the Nota keeps; the server stores its SHA-256. A wrong key and an
@@ -38,12 +40,20 @@ Player tokens are random (24 bytes), stored hashed (SHA-256). Errors: 401 bad to
 409 full/not enough players, 429 rate limited (30 requests a minute per player; 20 creates or joins a minute
 per IP through the Workers rate-limit binding).
 
+Pings: `ping` sends `{"type": "ping", "id", "room", "handle?", "at"}` to the caller's own registered hook and returns
+`{"status": "ping", "result", "http", "webhook_ok", "at", "cached"}` (never the URL or key). `result`: `ok` (2xx),
+`rejected` (4xx), `failed` (5xx or network error), `no_answer` (aborted after 2 minutes), `no_hook`, or `pending`
+(not answered within 4 s; the fetch keeps going and stores its answer for the next call). `webhook_ok` is true for `ok`,
+false for `rejected`/`failed`/`no_hook`, null otherwise. The answer is stored per hook (handle record, or player in a
+room) and reused, with no new wake, for 30 minutes after a 2xx and 2 minutes otherwise, or until the hook changes;
+at most 6 fresh pings an hour per hook record (then `rate_limited: true` with the last answer), and the IP limit.
+
 Webhook events (POST to the player's own URL, `Authorization: Bearer <key>` when a key was given,
-`Idempotency-Key: <event id>`, 5 s timeout, one retry):
+`Idempotency-Key: <event id>`, not aborted for 2 minutes; turn alerts are sent in the background, an invite waits about 5 s for a 2xx):
 `{"context": "Nota shared game K7P3: your turn. ...", "nota_event": {"v": 1, "id", "type", "room", "round", "player", "at", ...}}`
 with `type` one of `your_turn` (+`deadline`, `skip_at`, `after_skip`), `one_minute_left`, `turn_skipped` (+`next`),
 `game_over` (+`status`, `winner`, `word`, `points`), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`), `room_closed` (+`closed_by`, `word?`),
-and `invited` (to a handle's webhook: `id`, `room`, `from`, `fromHandle?`, `length`, `handle`, `exp`; the Nota re-checks it with its key).
+`invited` (to a handle's webhook: `id`, `room`, `from`, `fromHandle?`, `length`, `handle`, `exp`; the Nota re-checks it with its key), and `ping` (setup check; every Nota ignores it).
 A player's own action never wakes their own Nota.
 
 ## Develop, test, deploy

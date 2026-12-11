@@ -4,7 +4,7 @@ import { Room, type Env, type Reply } from "./room";
 
 export { Room };
 
-const VERSION = "2026-12-10.1";
+const VERSION = "2026-12-11.1";
 const MAX_BODY = 4096;
 
 function json(body: unknown, status = 200): Response {
@@ -65,7 +65,7 @@ export default {
     if (!body) return json({ ok: false, status: "bad_request", message: "Send a small JSON object." }, 400);
     const test = isTest(req, env);
 
-    // POST /handles/<handle>/{claim,release,invites,dismiss}: a Nota's own handle record (owner key required)
+    // POST /handles/<handle>/{claim,release,invites,dismiss,ping}: a Nota's own handle record (owner key required)
     if (parts[0] === "handles") {
       const handle = normalizeHandle(parts[1] ?? "");
       if (!handle || parts.length !== 3) return json({ ok: false, status: "bad_handle", message: "X handles are 1 to 15 letters, digits or _." }, 400);
@@ -77,6 +77,9 @@ export default {
         case "release": return reply(await hs.handleRelease(body.owner_key));
         case "invites": return reply(await hs.handleInvites(body.owner_key));
         case "dismiss": return reply(await hs.handleDismiss(body.owner_key, body.room));
+        case "ping":
+          if (!test && (await limited(env, req, "ping"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);
+          return reply(await hs.handlePing(body.owner_key));
       }
       return json({ ok: false, status: "not_found", message: "Not found." }, 404);
     }
@@ -122,6 +125,9 @@ export default {
       case "leave": return reply(await stub.leave(body.token));
       case "webhook": return reply(await stub.setHook(body.token, body.webhook, body.key));
       case "invite": return reply(await stub.invite(body.token, body.handles, body.from_handle, body.owner_key));
+      case "ping":
+        if (!test && (await limited(env, req, "ping"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);
+        return reply(await stub.ping(body.token));
       case "_destroy":
         if (!test) break;
         return reply(await stub.testDestroy());

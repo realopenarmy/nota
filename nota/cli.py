@@ -321,8 +321,9 @@ def main(argv=None) -> int:
     sp.add_argument("--chat", required=True)
     sp.add_argument("payload", help="the webhook JSON body (or just its nota_event object); - reads it from stdin")
     sp = sub.add_parser("webhook", help="save this Nota's turn-alert webhook (owner only)")
-    sp.add_argument("action", choices=("set", "show", "clear"))
+    sp.add_argument("action", choices=("set", "show", "clear", "test"))
     sp.add_argument("--url")
+    sp.add_argument("--wait", type=float, default=60.0, help="test: seconds to wait for the routine to answer")
     sp.add_argument("--key", help="the routine's sender key; a leading 'Bearer ' is fine")
     sp = sub.add_parser("handle", help="register this Nota's owner X handle for direct invites (owner only)")
     sp.add_argument("action", choices=("set", "show", "clear"))
@@ -330,6 +331,7 @@ def main(argv=None) -> int:
     sp = sub.add_parser("setup-status", help="whether turn alerts and invites are set (owner setup)")
     sp.add_argument("--handle-offer", choices=("asked", "skipped"),
                     help="record that the owner was asked, or said skip")
+    sp.add_argument("--no-ping", action="store_true", help="skip the webhook ping (webhook_ok is then null)")
     sp = sub.add_parser("server", help="show the shared-game server URL")
     sub.add_parser("version")
     sub.add_parser("warm", help="pre-draw paper backgrounds (install.sh does this)")
@@ -366,6 +368,8 @@ def main(argv=None) -> int:
             out = shared.set_webhook(None, a.url.strip(), key)
         elif a.action == "clear":
             out = shared.set_webhook(None, None, None)
+        elif a.action == "test":
+            out = shared.webhook_test(max(0.0, a.wait))
         else:
             h = shared.load_webhook()
             out = {"status": "ok", "webhook": bool(h), "url_host": (h["url"].split("/")[2] if h else None),
@@ -383,7 +387,7 @@ def main(argv=None) -> int:
         except shared.ServerError:
             out = {"status": "error", "message": "Couldn't reach the Nota server, try again in a moment."}
     elif a.cmd == "setup-status":
-        out = shared.setup_status(handle_offer=a.handle_offer)
+        out = shared.setup_status(handle_offer=a.handle_offer, ping=not a.no_ping)
     elif a.cmd == "server":
         out = {"status": "ok", "server": shared.server_url()}
     elif a.cmd == "say":

@@ -7,6 +7,7 @@ import {
   INVITES_PER_ROOM_HOUR, INVITE_WEBHOOK_WAIT_MS, MAX_PENDING_INVITES, WEBHOOK_TIMEOUT_MS,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus,
   nextHandleHook, normalizeHandle, validOwnerKey, webhookLogLine, webhookOk,
+  PING_REUSE_BAD_MS, PING_REUSE_OK_MS, pingReusable, pingVerdict, wakeResult,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -214,4 +215,34 @@ test("applyTurnPace: fast and normal, omit keeps the current (including test tim
   assert.equal(applyTurnPace(FAST_TURN_MS, null).turnMs, FAST_TURN_MS);
   assert.equal(applyTurnPace(NORMAL_TURN_MS, "FAST").turnMs, FAST_TURN_MS);
   assert.ok(applyTurnPace(NORMAL_TURN_MS, "blitz").error);
+});
+
+test("wakeResult separates a rejected hook (4xx) from a slow or broken one", () => {
+  assert.equal(wakeResult(200), "ok");
+  assert.equal(wakeResult(204), "ok");
+  for (const s of [400, 401, 403, 404, 410]) assert.equal(wakeResult(s), "rejected", String(s));
+  assert.equal(wakeResult(500), "failed");
+  assert.equal(wakeResult(503), "failed");
+  assert.equal(wakeResult("error"), "failed");
+  assert.equal(wakeResult("timeout"), "no_answer");
+  assert.equal(wakeResult("pending"), "no_answer");
+  assert.equal(wakeResult(null), "no_hook");
+});
+
+test("pingVerdict: true only on 2xx, null while unknown", () => {
+  assert.equal(pingVerdict("ok"), true);
+  for (const r of ["rejected", "failed", "no_hook"] as const) assert.equal(pingVerdict(r), false, r);
+  for (const r of ["no_answer", "pending", "not_checked"] as const) assert.equal(pingVerdict(r), null, r);
+});
+
+test("pingReusable: reuse per hook, short reuse after a failure, a new hook pings again", () => {
+  const rec = (result: "ok" | "rejected" | "pending", at = 0) => ({ hook: "h1", at, result, http: null, recent: [at] });
+  assert.equal(pingReusable(null, "h1", 0), false);
+  assert.equal(pingReusable(rec("ok"), "h2", 1), false);
+  assert.equal(pingReusable(rec("ok"), "h1", PING_REUSE_OK_MS - 1), true);
+  assert.equal(pingReusable(rec("ok"), "h1", PING_REUSE_OK_MS), false);
+  assert.equal(pingReusable(rec("rejected"), "h1", PING_REUSE_BAD_MS - 1), true);
+  assert.equal(pingReusable(rec("rejected"), "h1", PING_REUSE_BAD_MS), false);
+  assert.equal(pingReusable(rec("pending"), "h1", WEBHOOK_TIMEOUT_MS), true);
+  assert.equal(pingReusable(rec("pending"), "h1", WEBHOOK_TIMEOUT_MS + 60_000), false);
 });

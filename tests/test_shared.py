@@ -770,3 +770,96 @@ def test_join_code_from_the_button_dismisses_that_invite(fake):
     r = say("join DXTU", player="Ben")
     assert r["status"] == "shared_joined"
     assert ("/handles/ben/dismiss", {"owner_key": shared.load_handle()["owner_key"], "room": "DXTU"}) in fake.calls
+
+
+
+# ---------- webhook ping (2026-12-11.1) ----------
+
+def ping_reply(result, ok, http=None):
+    return (200, {"ok": True, "status": "ping", "result": result, "webhook_ok": ok, "http": http, "at": 1})
+
+
+def test_ping_event_is_silent(fake):
+    for raw in ('{"context": "x", "nota_event": {"v": 1, "type": "ping", "id": "ping-h-1", "room": "PING", "handle": "ben"}}',
+                '{"type": "ping", "id": "ping-K7P3-1", "room": "K7P3"}'):
+        r = shared.event("main", raw)
+        assert r["status"] == "ignored" and r["message"] == ""
+    assert fake.calls == []
+
+
+def test_setup_status_pings_the_handle_hook_and_flags_a_dead_link(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    shared.set_webhook(None, "https://example.com/hook", "secret-key-value")
+    fake.replies["ping"] = ping_reply("rejected", False, 401)
+    r = shared.setup_status()
+    assert fake.calls[-1] == ("/handles/ben/ping", {"owner_key": shared.load_handle()["owner_key"]})
+    assert r["webhook"] is True and r["webhook_ok"] is False
+    assert r["webhook_check"] == "rejected" and r["webhook_http"] == 401 and r["webhook_checked_via"] == "handle"
+    assert "refused (HTTP 401)" in r["webhook_hint"] and "nota webhook set" in r["webhook_hint"]
+    assert r["message"].startswith("Turn alerts look broken.")
+    assert "secret-key-value" not in str(r)
+
+    fake.replies["ping"] = ping_reply("ok", True, 200)
+    r = shared.setup_status()
+    assert r["webhook_ok"] is True and r["webhook_hint"] is None and r["message"].startswith("Turn alerts are on.")
+
+    fake.replies["ping"] = ping_reply("pending", None)
+    r = shared.setup_status()
+    assert r["webhook_ok"] is None and r["webhook_check"] == "pending" and r["webhook_hint"] is None
+
+    n = len(fake.calls)
+    r = shared.setup_status(ping=False)
+    assert len(fake.calls) == n and r["webhook_ok"] is None and r["webhook_check"] == "not_checked"
+
+
+def test_setup_status_pings_a_room_hook_without_a_handle_and_tolerates_an_old_server(fake):
+    join_room(fake)
+    shared.set_webhook(None, "https://example.com/hook", "k" * 20)
+    fake.replies["ping"] = ping_reply("ok", True, 200)
+    r = shared.setup_status()
+    assert fake.calls[-1] == ("/rooms/K7P3/ping", {"token": "t" * 48})
+    assert r["webhook_ok"] is True and r["webhook_checked_via"] == "room"
+    fake.replies["ping"] = (404, {"ok": False, "status": "not_found", "message": "Not found."})
+    r = shared.setup_status()
+    assert r["webhook_ok"] is None and r["webhook_check"] == "not_checked" and r["status"] == "ok"
+
+
+def test_setup_status_without_a_webhook_does_not_ping(fake):
+    r = shared.setup_status()
+    assert r["webhook_ok"] is None and not any(p.endswith("/ping") for p, _ in fake.calls)
+
+
+def test_webhook_test_waits_for_the_answer(fake, monkeypatch, capsys):
+    monkeypatch.setattr(shared, "PING_POLL_S", 0.0)
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    shared.set_webhook(None, "https://example.com/hook", "secret-key-value")
+    answers = iter([ping_reply("pending", None), ping_reply("pending", None), ping_reply("ok", True, 200)])
+    fake.replies["ping"] = lambda body: next(answers)
+    r = shared.webhook_test(30)
+    assert r["webhook_ok"] is True and r["message"] == "Turn alerts work."
+    fake.replies["ping"] = ping_reply("rejected", False, 404)
+    cli.main(["webhook", "test", "--wait", "0"])
+    out = capsys.readouterr().out
+    assert '"webhook_ok": false' in out and "HTTP 404" in out and "secret-key-value" not in out
+
+
+def test_invite_rejected_wake_says_alerts_look_broken(fake):
+    join_room(fake)
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "ben", "status": "queued", "wake": "rejected"},
+                                                {"handle": "cy", "status": "queued", "wake": "no_answer"}],
+                                    "state": state(status="lobby", turn=None)})
+    r = say("invite @ben @cy")
+    assert r["message"] == ("Invite queued for @cy. They can type invites or join K7P3. "
+                            "@ben's Nota alerts look broken, so they didn't get the card. "
+                            "Send them the code K7P3 and ask them to type setup status.")
+    assert r["queued"] == 1 and r["rejected"] == 1
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "ben", "status": "queued", "wake": "rejected"},
+                                                {"handle": "cy", "status": "queued", "wake": "rejected"}],
+                                    "state": state(status="lobby", turn=None)})
+    r = say("invite @ben @cy")
+    assert r["message"].startswith("Nota alerts for @ben and @cy look broken, so they didn't get the card.")
+
