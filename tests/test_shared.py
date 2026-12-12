@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+import time
 
 import pytest
 
@@ -1223,3 +1224,170 @@ def test_a_voter_can_always_leave_after_voting(fake):
     r = say("leave")
     assert r["status"] == "left" and shared.current_room("main") is None
     assert fake.calls[-1][0] == "/rooms/K7P3/leave"
+
+
+# ---- 2026-12-11.5 ----
+
+def test_invite_to_the_room_you_are_already_in_says_so(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(you="Ben", status="lobby", turn=None)})
+    with_handle(fake, [{**inv(), "fromHandle": "ana"}])
+    body = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv(), "fromHandle": "ana"}}
+    r = shared.event("main", json.dumps(body))
+    assert r["status"] == "invite_in_room"
+    assert r["message"] == "You're already in K7P3 with @ana. Type board to see it."
+    assert shared.current_room("main") == "K7P3"
+    assert shared.event("main", json.dumps(body))["status"] == "ignored"  # the same invite id is not repeated
+    # several players: everyone else in the room is named
+    three = state(you="Ben", status="lobby", turn=None, players=[
+        {"name": "@ana", "color": "#FF573E", "turn": False}, {"name": "Ben", "color": "#14AAA4", "turn": False},
+        {"name": "@cy", "color": "#14AAA4", "turn": False}])
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": three})
+    again = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv(id_="inv-K7P3-2"), "fromHandle": "ana"}}
+    fake.replies["invites"] = (200, {"ok": True, "status": "invites", "handle": "ben",
+                                     "invites": [{**inv(id_="inv-K7P3-2"), "fromHandle": "ana"}]})
+    r = shared.event("main", json.dumps(again))
+    assert r["message"] == "You're already in K7P3 with @ana and @cy. Type board to see it."
+
+
+def test_invite_to_another_room_is_unchanged_while_in_a_room(fake):
+    join_room(fake)
+    with_handle(fake, [inv(room="ZZZZ", id_="inv-ZZZZ-1")])
+    body = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv(room="ZZZZ", id_="inv-ZZZZ-1")}}
+    r = shared.event("main", json.dumps(body))
+    assert r["status"] == "invited" and "already in" not in r["message"]
+
+
+def hook_owned_by(routine):
+    shared.set_webhook(None, "https://example.com/hook", "secret-key-value", routine_id=routine)
+
+
+def test_webhook_owner_is_a_hash_and_never_printed(fake, capsys):
+    hook_owned_by("rt-old")
+    raw = open(shared.webhook_file()).read()
+    assert "rt-old" not in raw and "secret-key-value" in raw  # the id is stored only as a hash
+    assert shared.load_webhook()["owner"] == shared.routine_owner("rt-old")
+    assert "rt-old" not in str(shared.setup_status(ping=False, my_routines=["rt-new"]))
+    cli.main(["webhook", "show"])
+    assert "rt-old" not in capsys.readouterr().out
+
+
+def test_second_nota_is_asked_to_move_alerts_here(fake):
+    hook_owned_by("rt-old")
+    r = shared.setup_status(ping=False, my_routines=["rt-new"])  # the new Nota has its own routine, the link is the old one's
+    assert r["webhook_is_mine"] is False and r["move_alerts_due"] is True
+    assert r["move_alerts_question"] == "Turn alerts are going to another Nota on this computer. Move them here?"
+    r = shared.setup_status(ping=False, my_routines=[])  # a new Nota with no routine at all
+    assert r["webhook_is_mine"] is False and r["move_alerts_due"] is True
+    r = shared.setup_status(ping=False, my_routines=["rt-old"])  # the old Nota
+    assert r["webhook_is_mine"] is True and r["move_alerts_due"] is False and r["move_alerts_question"] is None
+    r = shared.setup_status(ping=False)  # not asked which routines are mine
+    assert r["webhook_is_mine"] is None and r["move_alerts_due"] is False
+
+
+def test_link_without_an_owner_is_not_taken_from_a_bot_that_has_a_routine(fake):
+    shared.set_webhook(None, "https://example.com/hook", "k")  # saved by 2026-12-11.4 or older
+    r = shared.setup_status(ping=False, my_routines=["rt-old"])
+    assert r["webhook_owner"] == "unknown" and r["webhook_is_mine"] is None and r["move_alerts_due"] is False
+    assert shared.webhook_owner("rt-old")["owner"] == "recorded"
+    assert shared.setup_status(ping=False, my_routines=["rt-old"])["webhook_is_mine"] is True
+    assert shared.setup_status(ping=False, my_routines=["rt-new"])["move_alerts_due"] is True
+    assert shared.webhook_owner("")["status"] == "rejected"
+
+
+def test_keep_as_is_waits_a_day_then_asks_again_and_moving_resets_it(fake):
+    hook_owned_by("rt-old")
+    r = shared.setup_status(ping=False, my_routines=["rt-new"], alerts_choice="keep")
+    assert r["move_alerts_due"] is False
+    assert shared.alerts_owner_check_due() is False
+    assert shared.alerts_owner_check_due(now=time.time() + 25 * 3600) is True
+    assert shared.setup_status(ping=False, my_routines=["rt-new"], alerts_choice="nope")["status"] == "rejected"
+    d = shared.load_setup()
+    d["alerts_declined_at"] = time.time() - 25 * 3600
+    shared._save_setup(d)
+    assert shared.setup_status(ping=False, my_routines=["rt-new"])["move_alerts_due"] is True
+    shared.set_webhook(None, "https://example.com/hook", "secret-key-value", routine_id="rt-new")  # moved here
+    assert "alerts_declined_at" not in shared.load_setup()
+    r = shared.setup_status(ping=False, my_routines=["rt-new"])
+    assert r["webhook_is_mine"] is True and r["move_alerts_due"] is False
+
+
+def test_normal_command_carries_the_daily_alerts_check_only_after_a_decline(fake, capsys):
+    hook_owned_by("rt-old")
+    assert "alerts_owner_check" not in say("board")
+    d = shared.load_setup()
+    d["alerts_declined_at"] = time.time() - 25 * 3600
+    shared._save_setup(d)
+    cli.main(["say", "--chat", "main", "--player", "Ana", "board"])
+    assert '"alerts_owner_check": true' in capsys.readouterr().out
+    cli.main(["webhook", "owner", "--routine-id", "rt-new"])
+    assert shared.load_webhook()["owner"] == shared.routine_owner("rt-new")
+
+
+def test_parse_new_shared_game_confirm():
+    assert cli.parse("new shared game confirm") == ("shared_new_confirm", None)
+    assert cli.parse("new shared game 6 confirm") == ("shared_new_confirm", "6")
+    assert cli.parse("new shared game 6") == ("shared_new", "6")
+
+
+def test_new_shared_game_in_a_lobby_or_between_rounds_offers_to_close_it(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, host="Ana")})
+    r = say("new shared game")
+    assert r["status"] == "confirm_new_room"
+    assert r["message"] == "You're in K7P3, in the lobby. Close it and open a new room?"
+    assert [b["label"] for b in r["buttons"]] == ["Close it and open a new room", "Keep it"]
+    assert r["buttons"][0]["value"] == "new shared game confirm"
+    assert shared.current_room("main") == "K7P3"
+    assert not any(p == "/rooms" for p, _ in fake.calls[2:])  # nothing was created or closed yet
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, host="Ana")})
+    r = say("new shared game 6")
+    assert r["message"] == "You're in K7P3, between rounds. Close it and open a new room?"
+    assert r["buttons"][0]["value"] == "new shared game 6 confirm"
+
+
+def test_host_confirming_closes_the_room_for_everyone_then_opens_a_new_one(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, host="Ana")})
+    fake.replies["vote"] = (200, {"ok": True, "status": "room_closed", "code": "K7P3", "closed_by": "Ana"})
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "N3W9", "token": "u" * 48,
+                                    "state": state(code="N3W9", status="lobby", turn=None, length=None)})
+    r = say("new shared game confirm")
+    assert r["status"] == "shared_created" and r["message"].startswith("Closed K7P3. ")
+    assert "N3W9" in r["message"]
+    assert shared.current_room("main") == "N3W9"
+    paths = [p for p, _ in fake.calls]
+    assert paths.index("/rooms/K7P3/vote") < len(paths) - 1 and paths[-1].startswith("/rooms")
+
+
+def test_non_host_confirming_leaves_then_opens_a_new_room(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, host="Ben", you="Ana")})
+    r = say("new shared game")
+    assert r["message"] == "You're in K7P3, in the lobby. Leave it and open a new room?"
+    assert r["buttons"][0]["label"] == "Leave it and open a new room"
+    fake.replies["vote"] = (200, {"ok": True, "status": "left", "room_closed": False})
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "N3W9", "token": "u" * 48,
+                                    "state": state(code="N3W9", status="lobby", turn=None, length=None)})
+    r = say("new shared game confirm")
+    assert r["status"] == "shared_created" and r["message"].startswith("Left K7P3. ")
+    assert shared.current_room("main") == "N3W9"
+
+
+def test_new_shared_game_during_a_round_still_says_leave_first(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="active")})
+    for text in ("new shared game", "new shared game confirm"):
+        r = say(text)
+        assert r["status"] == "in_room"
+        assert r["message"] == "You're already in K7P3. Type leave first to start another."
+    assert shared.current_room("main") == "K7P3"
+    assert not any(p.endswith("/vote") for p, _ in fake.calls)
+
+
+def test_vote_cancel_still_ends_only_the_round(fake):
+    join_room(fake)
+    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2,
+                                  "players": 2, "already": False, "state": state()})
+    assert say("vote cancel")["status"] != "room_closed"
+    assert shared.current_room("main") == "K7P3"

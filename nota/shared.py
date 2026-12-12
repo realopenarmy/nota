@@ -7,6 +7,7 @@ Membership (room code + player token) is stored per chat in state/shared/.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -65,12 +66,19 @@ def load_webhook() -> dict | None:
     return d if d.get("url") else None
 
 
-def save_webhook(url: str | None, key: str | None) -> None:
+def routine_owner(routine_id: str | None) -> str | None:
+    """A short hash of the id of the routine behind the saved link, so a Nota can tell its own routine from
+    another Nota's on the same computer without the id (or any key) ever being printed."""
+    rid = (routine_id or "").strip()
+    return hashlib.sha256(("nota-routine:" + rid).encode()).hexdigest()[:16] if rid else None
+
+
+def save_webhook(url: str | None, key: str | None, owner: str | None = None) -> None:
     f = webhook_file()
     if not url:
         f.unlink(missing_ok=True)
         return
-    write_atomic(f, {"url": url, "key": key or None})
+    write_atomic(f, {"url": url, "key": key or None, **({"owner": owner} if owner else {})})
     os.chmod(f, 0o600)
 
 
@@ -428,6 +436,19 @@ def ping_webhook(wait_s: float = 0.0) -> dict:
         time.sleep(PING_POLL_S)
 
 
+def webhook_owner(routine_id: str) -> dict:
+    """nota webhook owner --routine-id ID: record which routine the saved link belongs to (for a link saved
+    before 2026-12-11.5, which has no owner). Never prints the id."""
+    h = load_webhook()
+    if not h:
+        return {"status": "ok", "webhook": False, "message": "Turn alerts are off."}
+    owner = routine_owner(routine_id)
+    if not owner:
+        return {"status": "rejected", "message": "Pass the turn-alert routine's id with --routine-id."}
+    save_webhook(h["url"], h.get("key"), owner)
+    return {"status": "ok", "webhook": True, "owner": "recorded"}
+
+
 def webhook_test(wait_s: float = 60.0) -> dict:
     """`nota webhook test`: ping and wait (up to wait_s) for the answer."""
     if not load_webhook():
@@ -444,13 +465,34 @@ def webhook_test(wait_s: float = 60.0) -> dict:
     return {"status": "ok", "webhook": True, **r, "message": msg}
 
 
-def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
+ALERTS_ASK_AGAIN_S = 24 * 3600
+MOVE_ALERTS_QUESTION = "Turn alerts are going to another Nota on this computer. Move them here?"
+
+
+def alerts_owner_check_due(now: float | None = None) -> bool:
+    """On a normal command: the owner said "keep as is" a day or more ago, so check once more whether alerts
+    still go to another Nota. Never when nothing was declined (the update step and setup do the first check)."""
+    d = load_setup()
+    at = d.get("alerts_declined_at")
+    if not at or not load_webhook():
+        return False
+    return (time.time() if now is None else now) - float(at) >= ALERTS_ASK_AGAIN_S
+
+
+def setup_status(handle_offer: str | None = None, ping: bool = True, my_routines: list[str] | None = None,
+                 alerts_choice: str | None = None) -> dict:
     """Webhook and handle flags (never the keys), whether the saved link answers a ping, and whether to ask
     the owner to opt in to invites. The ping costs up to ~4 s on the first call; later calls reuse its answer."""
     if handle_offer is not None:
         if handle_offer not in ("asked", "skipped"):
             return {"status": "rejected", "message": "Use --handle-offer asked or skipped."}
         _mark_handle_offer(handle_offer)
+    if alerts_choice is not None:
+        if alerts_choice != "keep":
+            return {"status": "rejected", "message": "Use --alerts-choice keep."}
+        d = load_setup()
+        d["alerts_declined_at"] = time.time()
+        _save_setup(d)
     hook = load_webhook()
     # ping first: it may re-claim (or lose) an auto-released handle
     pr = ping_webhook() if (ping and hook) else {"webhook_ok": None, "webhook_check": "not_checked",
@@ -485,6 +527,19 @@ def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
         _save_alerts(d)
     parts = [("Turn alerts look broken." if pr["webhook_ok"] is False else "Turn alerts are on.") if hook
              else "Turn alerts are off."]
+    # Is the saved link this bot's own routine? my_routines: the ids of this bot's "Nota turn alerts" routines
+    # (empty list: it has none). None = not asked. A link saved before 2026-12-11.5 has no owner: if this bot
+    # has a routine, assume it's theirs (the playbook stamps it with nota webhook owner).
+    owner = hook.get("owner") if hook else None
+    mine = None
+    if hook and my_routines is not None:
+        if not my_routines:
+            mine = False
+        elif owner:
+            mine = owner in {routine_owner(r) for r in my_routines}
+    declined_at = load_setup().get("alerts_declined_at")
+    recently_declined = bool(declined_at) and time.time() - float(declined_at) < ALERTS_ASK_AGAIN_S
+    move_due = bool(hook) and mine is False and pr["webhook_ok"] is not False and not recently_declined
     missing = not rec and offer != "skipped"
     if rec:
         parts.append(f"Invites are on for @{rec['handle']}.")
@@ -506,6 +561,10 @@ def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
         "handle_offer": offer,
         "ask_handle": ask,
         "handle_missing": missing,
+        "webhook_owner": (("known" if owner else "unknown") if hook else None),
+        "webhook_is_mine": mine,
+        "move_alerts_due": move_due,
+        "move_alerts_question": MOVE_ALERTS_QUESTION if move_due else None,
         "handle_prompt": HANDLE_PROMPT if ask else None,
         "routine_prompt": TURN_ALERT_PROMPT,
         "already_registered": bool(hook or rec),
@@ -944,11 +1003,42 @@ def _sync_name(rec: dict) -> None:
         rec.pop("rename_tried_at", None)
 
 
-def create(chat: str, player: str, length: int | str | None = None) -> dict:
+def _replace_room(chat: str, player: str, length: int | str | None, old: str, confirm: bool) -> dict:
+    """new shared game while this chat is already in a room. In a round: finish or leave first, as before.
+    In the lobby or between rounds: offer to close it (host: closes it for everyone) or leave it (anyone else),
+    then open the new room once the owner says yes."""
+    rec, body, alt = _act(chat, "state")
+    if body is None:  # the room is gone (the record was cleared): just open a new one
+        return create(chat, player, length)
+    st = body["state"]
+    if st["status"] == "active":
+        return _res("in_room", f"You're already in {old}. Type leave first to start another.")
+    host = st.get("host") == st.get("you")
+    where = "in the lobby" if st["status"] == "lobby" else "between rounds"
+    if not confirm:
+        verb, label = ("Close it", "Close it and open a new room") if host else ("Leave it", "Leave it and open a new room")
+        n = f" {length}" if length else ""
+        return _res("confirm_new_room", f"You're in {old}, {where}. {verb} and open a new room?", room=old,
+                    question=f"{verb} and open a new room?",
+                    buttons=[{"label": label, "value": f"new shared game{n} confirm"},
+                             {"label": "Keep it", "value": "not now"}])
+    r = vote(chat)  # the server: the host closes the room for everyone, anyone else just leaves
+    if r["status"] not in ("room_closed", "left"):
+        return r
+    res = create(chat, player, length)
+    if res["status"] == "shared_created":
+        res["message"] = f"{'Closed' if host else 'Left'} {old}. {res['message']}"
+    return res
+
+
+def create(chat: str, player: str, length: int | str | None = None, confirm: bool = False) -> dict:
     from . import rules
     n, err = rules.requested_length(length)
     if err:
         return _res("rejected", err)
+    old = current_room(chat)
+    if old:
+        return _replace_room(chat, player, length, old, confirm)
     with membership(chat) as rec:
         if rec.get("room"):
             return _res("in_room", f"You're already in {rec['room']}. Type leave first to start another.")
@@ -1198,8 +1288,12 @@ def scores(chat: str) -> dict:
     return _res("scores", f"Scores, room {body['state']['code']}\n" + "\n".join(lines))
 
 
-def set_webhook(chat: str | None, url: str | None, key: str | None) -> dict:
-    save_webhook(url, key)
+def set_webhook(chat: str | None, url: str | None, key: str | None, routine_id: str | None = None) -> dict:
+    save_webhook(url, key, routine_owner(routine_id))
+    if url:  # a new link means a new owner: any earlier "keep as is" answer was about the old one
+        d = load_setup()
+        if d.pop("alerts_declined_at", None) is not None:
+            _save_setup(d)
     clear_alerts_flag()  # the server clears its flag on the re-registered hooks too
     pushed = []
     for f in shared_dir().glob("*.json"):
@@ -1366,6 +1460,22 @@ def join_invite(chat: str, player: str) -> dict:
     return _res("no_invites", "No invites waiting. Type join CODE to join a room.")
 
 
+def _in_room_invite(chat: str, x: dict) -> dict:
+    """An invite to the room this chat is already in: say so, with who is there, instead of staying silent."""
+    inv = inviter(x)
+    who = [inv]
+    rec, body, alt = _act(chat, "state")
+    if body is not None:
+        st = body["state"]
+        names = [p["name"] for p in st.get("players") or [] if p["name"] != st.get("you")]
+        bare = inv.lstrip("@").lower()
+        names = [inv if n.lstrip("@").lower() == bare else n for n in names]
+        if names:
+            who = names
+    return _res("invite_in_room", f"You're already in {x['room']} with {_join_names(who)}. Type board to see it.",
+                room=x["room"], buttons=[])
+
+
 def _invite_event(chat: str, ev: dict) -> dict:
     d = load_handle()
     if not d or str(ev.get("handle", "")).lower() != d["handle"]:
@@ -1383,7 +1493,8 @@ def _invite_event(chat: str, ev: dict) -> dict:
     msg = f"{inviter(x)} invited you to a shared game ({_len_text(x.get('length'))}, room {x['room']})."
     cur = current_room(chat)
     if cur == x["room"]:
-        return _res("ignored", "", stale=True)
+        _dismiss(d, x["room"])  # nothing left to accept
+        return _in_room_invite(chat, x)
     if cur:  # no buttons: Join game would be refused until they leave
         msg += f" You're in room {cur} now, so type leave first, then join {x['room']}."
         card = invite_card(x, hint=f"Type leave, then join {x['room']}")

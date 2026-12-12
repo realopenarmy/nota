@@ -18,6 +18,7 @@ from .store import chat_key, locked_chat
 
 COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
 SAY_PATTERNS = [
+    (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)(?:\s+(\d+))?\s+confirm\s*[.!]*\s*$", re.I), "shared_new_confirm"),
     (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "shared_new"),
     (re.compile(r"^\s*join(?:\s+(?:game|room|invite))?\s*[.!]*\s*$", re.I), "join_invite"),
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
@@ -82,7 +83,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
     for rx, cmd in SAY_PATTERNS:
         m = rx.match(text)
         if m:
-            extra = m.group(1) if cmd in ("shared_new", "shared_join", "new", "invite") else None
+            extra = m.group(1) if cmd in ("shared_new", "shared_new_confirm", "shared_join", "new", "invite") else None
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
@@ -107,10 +108,12 @@ COMMAND_WORDS = {"start": "START", "leave": "LEAVE", "cancel": "CANCEL"}
 
 def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dict:
     """Route a parsed chat command when this chat is in a shared room (or is joining/creating one)."""
-    if cmd in ("shared_new", "shared_join") and not player:
+    if cmd in ("shared_new", "shared_new_confirm", "shared_join") and not player:
         raise SystemExit("--player is required")
     if cmd == "shared_new":
         return shared.create(chat, player, length=word)
+    if cmd == "shared_new_confirm":
+        return shared.create(chat, player, length=word, confirm=True)
     if cmd == "shared_join":
         return shared.join(chat, player, word or "")
     if cmd == "start":
@@ -171,13 +174,15 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     files = [str(f) for f in (res.get("files") or [])]
     out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint")}
     out["command"] = cmd
-    if (cmd in ("shared_new", "shared_join", "join_invite") and out.get("status") in ("shared_created", "shared_joined")
+    if (cmd in ("shared_new", "shared_new_confirm", "shared_join", "join_invite") and out.get("status") in ("shared_created", "shared_joined")
             and not out.get("duplicate")):
         line = shared.handle_nudge()  # no handle yet: one reminder a day (never in an event run)
         if line:
             out["message"] = (out.get("message", "") + "\n" + line).strip()
             out["handle_nudge"] = True
     if cmd != "event" and out.get("status") != "ignored":
+        if shared.alerts_owner_check_due():  # declined "move alerts here" a day or more ago: ask again
+            out["alerts_owner_check"] = True
         # alerts_broken / alerts_hint / handle_notice for the playbook (not in a routine run: it can't repair itself)
         out.update(shared.pending_notices())
     out["images"] = images
@@ -226,7 +231,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         return finish(shared.invite(chat, []), chat, cmd)
     if cmd in SHARED_ONLY and not in_room:
         cmd, word = "bare", COMMAND_WORDS[cmd]  # plain word in solo play, exactly as before
-    if in_room or cmd in ("shared_new", "shared_join"):
+    if in_room or cmd in ("shared_new", "shared_new_confirm", "shared_join"):
         prior = shared.seen_get(chat, msg_id) if msg_id else None
         if prior is not None:
             return finish(dict(prior, duplicate=True), chat, cmd)
@@ -330,10 +335,11 @@ def main(argv=None) -> int:
     sp.add_argument("--chat", required=True)
     sp.add_argument("payload", help="the webhook JSON body (or just its nota_event object); - reads it from stdin")
     sp = sub.add_parser("webhook", help="save this Nota's turn-alert webhook (owner only)")
-    sp.add_argument("action", choices=("set", "show", "clear", "test"))
+    sp.add_argument("action", choices=("set", "show", "clear", "test", "owner"))
     sp.add_argument("--url")
     sp.add_argument("--wait", type=float, default=60.0, help="test: seconds to wait for the routine to answer")
     sp.add_argument("--key", help="the routine's sender key; a leading 'Bearer ' is fine")
+    sp.add_argument("--routine-id", help="set/owner: the id of the turn-alert routine behind this link (never printed)")
     sp = sub.add_parser("handle", help="register this Nota's owner X handle for direct invites (owner only)")
     sp.add_argument("action", choices=("set", "show", "clear"))
     sp.add_argument("handle", nargs="?")
@@ -341,6 +347,9 @@ def main(argv=None) -> int:
     sp.add_argument("--handle-offer", choices=("asked", "skipped"),
                     help="record that the owner was asked, or said skip")
     sp.add_argument("--no-ping", action="store_true", help="skip the webhook ping (webhook_ok is then null)")
+    sp.add_argument("--my-routines", help="ids of this bot's own turn-alert routines, comma separated, or 'none': "
+                    "adds webhook_is_mine and move_alerts_due")
+    sp.add_argument("--alerts-choice", choices=("keep",), help="the owner said keep alerts where they are")
     sp = sub.add_parser("server", help="show the shared-game server URL")
     sub.add_parser("version")
     sub.add_parser("warm", help="pre-draw paper backgrounds (install.sh does this)")
@@ -374,11 +383,13 @@ def main(argv=None) -> int:
             key = a.key
             if key:
                 key = re.sub(r"^\s*(authorization:\s*)?bearer\s+", "", key, flags=re.I).strip()
-            out = shared.set_webhook(None, a.url.strip(), key)
+            out = shared.set_webhook(None, a.url.strip(), key, routine_id=a.routine_id)
         elif a.action == "clear":
             out = shared.set_webhook(None, None, None)
         elif a.action == "test":
             out = shared.webhook_test(max(0.0, a.wait))
+        elif a.action == "owner":
+            out = shared.webhook_owner(a.routine_id or "")
         else:
             h = shared.load_webhook()
             out = {"status": "ok", "webhook": bool(h), "url_host": (h["url"].split("/")[2] if h else None),
@@ -396,7 +407,10 @@ def main(argv=None) -> int:
         except shared.ServerError:
             out = {"status": "error", "message": "Couldn't reach the Nota server, try again in a moment."}
     elif a.cmd == "setup-status":
-        out = shared.setup_status(handle_offer=a.handle_offer, ping=not a.no_ping)
+        mine = None if a.my_routines is None else ([] if a.my_routines.strip().lower() == "none"
+                                                      else [r.strip() for r in a.my_routines.split(",") if r.strip()])
+        out = shared.setup_status(handle_offer=a.handle_offer, ping=not a.no_ping, my_routines=mine,
+                                  alerts_choice=a.alerts_choice)
     elif a.cmd == "server":
         out = {"status": "ok", "server": shared.server_url()}
     elif a.cmd == "say":

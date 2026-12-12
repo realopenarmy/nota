@@ -2,6 +2,16 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-11.5
+
+A second Nota on the same computer can now take over turn alerts, and a few silent or blocked moments now answer back.
+
+- **Invite to the room you're already in.** Instead of staying silent, Nota says "You're already in K7P3 with @ana. Type board to see it." (several players: "with @ana and @cy"). Invites to another room are unchanged.
+- **Move turn alerts to this Nota.** Two Notas on one computer share one alert link, so the first one to register it got every alert and invite. Now the link remembers (as a hash, never printed) which Nota's routine it belongs to. A Nota that doesn't own it asks, in setup and on its first wake after an update: "Turn alerts are going to another Nota on this computer. Move them here?" with Yes or Keep as is. Yes creates its own turn-alert routine, registers it and tests it; Keep as is is remembered and asked again at most once a day. A link saved by an older version is stamped by the Nota that owns a routine (`nota webhook owner`). New commands: `webhook set --routine-id`, `webhook owner`, `setup-status --my-routines` and `--alerts-choice keep`.
+- **New shared game between rounds.** In the lobby or between rounds, `new shared game` now offers "You're in K7P3, between rounds. Close it and open a new room?" The host closes the room for everyone (a non-host leaves it), then the new room opens. During a round it still says to type `leave` first.
+- **Playbook.** "update Nota" runs `git pull --ff-only` in /workspace/nota and then the after-an-update steps, which now include the alerts owner check.
+- **Client only.** The server is unchanged (2026-12-11.4); no deploy is needed. A vote to cancel still ends only the round, and turn order is unchanged.
+
 ## 2026-12-11.4
 
 Players with a claimed X handle now show as @handle in shared games, and a vote to cancel now alerts the other players.
