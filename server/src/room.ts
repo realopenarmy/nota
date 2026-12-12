@@ -544,30 +544,20 @@ export class Room extends DurableObject<Env> {
       this.send(out);
       return this.ok(me, "won", { word, a, b, points: pts, ...extra });
     }
-    if (kind === "call") {
-      this.advance(g, now);
-      const out = this.turnEvent(g);
-      if (extra.opened) {
-        for (const p of this.others(me)) {
-          if (p.id === g.turn) continue;
-          out.push(this.ev("game_started", p, { turn: this.name(g.turn), length: g.secret.length, deadline: g.deadline }));
-        }
-      }
-      await this.save();
-      this.send(out.filter((o) => o.to.id !== me.id));
-      return this.ok(me, "wrong_call", { word, a, b, next: this.name(g.turn), ...extra });
-    }
+    // One guess per turn (2026-12-12.2): every accepted guess that doesn't win, a clue or a call, passes the turn.
+    // Status stays "wrong_call" for old clients, which print "{next}'s turn now" for it; "kind" says clue or call.
+    // Rejected words and repeats returned above, so they never use the turn.
+    this.advance(g, now);
+    const out = this.turnEvent(g);
     if (extra.opened) {
-      const out: Outgoing[] = [];
       for (const p of this.others(me)) {
+        if (p.id === g.turn) continue;
         out.push(this.ev("game_started", p, { turn: this.name(g.turn), length: g.secret.length, deadline: g.deadline }));
       }
-      await this.save();
-      this.send(out);
-      return this.ok(me, "probed", { word, a, b, ...extra });
     }
     await this.save();
-    return this.ok(me, "probed", { word, a, b, ...extra });
+    this.send(out.filter((o) => o.to.id !== me.id));
+    return this.ok(me, "wrong_call", { word, a, b, kind, next: this.name(g.turn), ...extra });
   }
 
   /** Host closes the room for everyone. Callers must already be authenticated. */

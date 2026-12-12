@@ -4,8 +4,11 @@ Newest first. Each entry starts with the VERSION it ships in. The first line of 
 
 ## 2026-12-12.2
 
-A cancel vote can now be taken back: "Keep playing" clears it for everyone.
+Shared games are now one guess per turn, and a cancel vote can be taken back: "Keep playing" clears it for everyone.
 
+- **One guess per turn (shared rooms).** A clue word used to be free: you could type clue after clue and the turn only passed on a full-length call, so two guesses in a row were both accepted. Now every accepted guess that doesn't win, a clue or a call, passes the turn, including the host's opening word. Rejected words and repeats still don't use the turn, and a second guess in a row gets "not your turn". Your reply to a clue is "Ana · ANT 3–0. Ben's turn now." (it used to end "Still your turn"), and the next player is alerted after every guess. Solo games have no turns and are unchanged. Scoring is unchanged (3 per letter + 10, winner only, independent of how many guesses were made).
+- **Late alerts say so.** An alert that arrives after the board moved on now starts "The board has moved on." and shows the current board, instead of reading like a fresh turn.
+- **Server status.** A clue now comes back as status "wrong_call" with kind "probe" and next set (older clients print "{next}'s turn now" for it; the new client shows it as probed). No new route.
 - **Keep playing is a command.** Tapping "Keep playing" under a cancel alert (or typing `keep playing`) used to do nothing, so the earlier cancel vote stayed counted for the rest of the round, and a later `vote cancel` from the other player ended the game at once. Now it tells the server to clear every pending cancel vote for the round.
 - **Everyone is told.** The other players' Notas get "@x wants to keep playing. The cancel vote was cleared." with the board. Your own reply is "OK, the cancel vote was cleared. The game goes on." ("Nobody has voted to cancel. The game goes on." when none was pending).
 - **Fresh start.** After a clear, the next `vote cancel` starts from zero and alerts the others again. The cancel alert now ends "Type vote cancel to agree, or keep playing to clear the vote."

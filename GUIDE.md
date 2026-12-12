@@ -22,7 +22,7 @@ Nota: New game! 5 letters. Any word ≤5 letters = clue; a 5-letter word = your 
 
 `any word`
 
-Type a real word, no keyword needed. Shorter than the board is fine, and you can type as many as you like. A word of the exact length is a call.
+Type a real word, no keyword needed. Shorter than the board is fine. A word of the exact length is a call. In a solo game you can type as many as you like; in a shared room each turn is one guess (see Shared games).
 
 You: `STONE`  
 Nota: Ana · STONE 3–2
@@ -67,7 +67,7 @@ Nota: Here's the how-to-play guide.
 Quick tips and the command list. Also `?` or `commands`. Works any time, including mid-game; it never uses a turn.
 
 You: `help`  
-Nota: On your turn, any word up to the board's length is a clue; a full-length word is your call. / new game 5 — start a solo game (3–10 letters) / start 5 — or play a word once a friend joins; start 5 fast (or type fast in the lobby) for 2-min turns / …
+Nota: In a shared room you get one guess per turn, then the turn passes: any word up to the board's length is a clue, a full-length word is your call. In a solo game guess as often as you like. / new game 5 — start a solo game (3–10 letters) / start 5 — or play a word once a friend joins; start 5 fast (or type fast in the lobby) for 2-min turns / …
 
 `report a problem`
 
@@ -76,7 +76,7 @@ Tell Nota something went wrong. `feedback` does the same. Nota drafts a short re
 You: `report a problem`  
 Nota: I'll draft a short report and show it to you before anything is sent. What went wrong, and when?
 
-A word that is **shorter** than the board gets a clue. A word with **exactly** the board's length is a **call**: if it's the secret you win, if not you just get a clue. Wrong calls cost nothing.
+A word that is **shorter** than the board gets a clue. A word with **exactly** the board's length is a **call**: if it's the secret you win, if not you just get a clue. Wrong calls cost nothing. In a shared room every guess, a clue or a call, uses your turn.
 
 If you type something that isn't a word, Nota says so and nothing is counted. A word longer than the board is rejected too. Chat that isn't a command or a single word is ignored, so talk freely.
 
@@ -168,7 +168,9 @@ Nota: Invites waiting: 1. @ana · room K7P3 · 5 letters · 23h left. Type join 
 Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @name or share code K7P3." If a friend types a word first: "Waiting for Ana to start the game."
 
 You: `crane`  
-Nota: Everyone's in · K7P3 · round 1 · 5 letters. Ana played CRANE: 1–0. Not it. Your turn, Ben (5:00).
+Nota: Everyone's in · K7P3 · round 1 · 5 letters. Ana calls CRANE: 1–0. Not it. Your turn, Ben (5:00). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
+
+A clue word counts as your guess too. Ana's own reply to a clue: "Ana · ANT 3–0. Ben's turn now." A second guess in a row is refused with whose turn it is. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
 
 The host can type `fast` (or `normal`) in the lobby to set the turn speed without starting, then play a word. `start`, `start 5`, and `start 5 fast` still start a round with an empty board.
 
@@ -176,17 +178,17 @@ You: `fast`
 Nota: Fast turns are on: 2 min + a 1-min warning. Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word.
 
 You: `start 5`  
-Nota: K7P3 · round 1 · 5 letters · 5 min turns. Your turn, Ana (5:00). Any word ≤5 letters = clue; a 5-letter word = your call.
+Nota: K7P3 · round 1 · 5 letters · 5 min turns. Your turn, Ana (5:00). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
 
 You: `start 5 fast`  
-Nota: K7P3 · round 1 · 5 letters · 2 min turns. Your turn, Ana (2:00). Any word ≤5 letters = clue; a 5-letter word = your call.
+Nota: K7P3 · round 1 · 5 letters · 2 min turns. Your turn, Ana (2:00). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
 
 `board`
 
 See the board and whose turn it is.
 
 You: `board`  
-Nota: K7P3 · round 1 · 5 letters. Your turn, Ana (4:12). Any word ≤5 letters = clue; a 5-letter word = your call.
+Nota: K7P3 · round 1 · 5 letters. Your turn, Ana (4:12). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
 
 `leave`
 
@@ -196,7 +198,7 @@ You: `leave`
 Nota: You left K7P3. Type new game or new shared game.
 
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
-- **Your turn.** Type words for clues, as many as you like. A word of the full length is your call: right wins, wrong ends your turn.
+- **Your turn.** One guess per turn, then the turn passes to the next player, whether it was a clue or a call. A word of the full length is your call: right wins. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
 - **Timer.** Each turn is 5 minutes by default, then a "1 min left" note; after 6 minutes the turn is skipped. Type `fast` in the lobby, or `start 5 fast`, for 2-minute turns. Later rounds keep that speed until the host types `normal`. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then. No alerts or invite cards arriving? Your Nota's owner types `setup status`: Nota sends a quiet test ping to its alert link and says whether it works, and offers to fix it if it's broken. Nota also notices on its own when its alerts start failing and repairs them (or asks first if the owner paused them).

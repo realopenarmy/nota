@@ -243,7 +243,7 @@ Also: board, scores, guide, help."""
 HELP_HINT = "Type help for commands."
 
 HELP_TEXT = (
-    "On your turn, any word up to the board's length is a clue; a full-length word is your call.\n"
+    "In a shared room you get one guess per turn, then the turn passes: any word up to the board's length is a clue, a full-length word is your call. In a solo game guess as often as you like.\n"
     "new game 5 — start a solo game (3–10 letters)\n"
     "start 5 — or play a word once a friend joins; start 5 fast (or type fast in the lobby) for 2-min turns\n"
     "invite @handle · join CODE · invites — invite, join, or list invites\n"

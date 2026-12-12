@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from nota import cli, shared
+from nota import cli, game, shared
 
 
 def say(text, chat="main", player="Ana", msg=None):
@@ -188,13 +188,72 @@ def test_host_word_between_rounds_starts_next(fake):
         rows=[{"player": "Ana", "word": "CAT", "a": 0, "b": 0, "kind": "probe", "color": "#FF573E"}],
         turn={**state()["turn"], "player": "Ana", "you": True, "seq": 1, "started": 0, "deadline": 300_000},
     )
+    st["turn"] = {**st["turn"], "player": "Ben", "you": False}
+    fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "kind": "probe", "opened": True,
+                                   "word": "CAT", "a": 0, "b": 0, "next": "Ben", "state": st})
+    r = say("cat")
+    assert r["status"] == "probed"
+    assert r["message"] == "K7P3 · round 2 · 5 letters. Ana · CAT 0–0. Ben's turn now."
+    assert r["images"]
+    assert "Everyone's in" not in r["message"]
+
+
+def test_opening_clue_on_an_older_server_still_says_still_your_turn(fake):
+    join_room(fake)
+    st = state(
+        status="active", length=5, round=2, now=0,
+        rows=[{"player": "Ana", "word": "CAT", "a": 0, "b": 0, "kind": "probe", "color": "#FF573E"}],
+        turn={**state()["turn"], "player": "Ana", "you": True, "seq": 1, "started": 0, "deadline": 300_000},
+    )
     fake.replies["guess"] = (200, {"ok": True, "status": "probed", "opened": True,
                                    "word": "CAT", "a": 0, "b": 0, "state": st})
     r = say("cat")
-    assert r["status"] == "probed"
     assert r["message"] == "K7P3 · round 2 · 5 letters. Ana · CAT 0–0. Still your turn (5:00)."
-    assert r["images"]
-    assert "Everyone's in" not in r["message"]
+
+
+def test_a_clue_word_passes_the_turn(fake):
+    join_room(fake)
+    st = state(turn={**state()["turn"], "player": "Ben", "you": False})
+    fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "kind": "probe", "word": "ANT",
+                                   "a": 3, "b": 0, "next": "Ben", "state": st})
+    r = say("ant")
+    assert r["status"] == "probed"
+    assert r["message"] == "Ana · ANT 3–0. Ben's turn now."
+    assert "Still your turn" not in r["message"]
+
+
+def test_a_wrong_call_still_reads_the_same(fake):
+    join_room(fake)
+    st = state(turn={**state()["turn"], "player": "Ben", "you": False})
+    fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "kind": "call", "word": "APPLE",
+                                   "a": 1, "b": 0, "next": "Ben", "state": st})
+    r = say("apple")
+    assert r["status"] == "wrong_call"
+    assert r["message"] == "Ana calls APPLE: 1–0. Not it. Ben's turn now."
+
+
+def test_a_wrong_call_from_an_older_server_without_kind_is_still_a_call(fake):
+    join_room(fake)
+    st = state(turn={**state()["turn"], "player": "Ben", "you": False})
+    fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "word": "APPLE", "a": 1, "b": 0, "next": "Ben", "state": st})
+    assert say("apple")["message"] == "Ana calls APPLE: 1–0. Not it. Ben's turn now."
+
+
+def test_your_turn_text_says_one_guess_per_turn(fake):
+    st = state()
+    assert shared._turn_line(st).endswith(
+        "One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.")
+    assert "Any word ≤" not in shared._turn_line(st)
+    assert "one guess" in game.HELP_TEXT.lower() and "one guess" in shared.SHARED_RULES.lower()
+    assert "Still your turn" not in game.HELP_TEXT + shared.SHARED_RULES
+
+
+def test_solo_has_no_turns_so_many_guesses_in_a_row_are_fine(fake):
+    cli.run("new", "main", "Ana", secret="PLANT")
+    assert say("ant")["status"] == "probed"
+    assert say("cat")["status"] == "probed"
+    assert say("plane")["status"] in ("probed", "wrong_call")
+    assert say("table")["status"] in ("probed", "wrong_call")
 
 
 def test_fast_in_lobby_sets_pace_without_starting(fake):
@@ -1645,3 +1704,27 @@ def test_a_repeat_vote_reply_is_unchanged_for_old_servers(fake):
                                   "players": 2, "state": state()})
     r = say("vote cancel")
     assert r["status"] == "vote_recorded" and r["message"].startswith("Ana already voted: 1 of 2 needed")
+
+
+def test_alerts_to_a_player_who_is_not_up_never_say_your_turn(fake):
+    join_room(fake)
+    moved = state(turn={**state()["turn"], "player": "Ben", "you": False},
+                  rows=[{"player": "Ben", "word": "KEY", "a": 1, "b": 0, "kind": "probe", "color": "#14AAA4"}])
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
+    for i, kind in enumerate(["your_turn", "game_started", "player_left", "turn_skipped"]):
+        r = shared.event("main", json.dumps({"nota_event": {"v": 1, "id": f"K7P3-9-{i}", "type": kind, "room": "K7P3", "after_skip": "Ben"}}))
+        low = r["message"].lower()
+        assert "your turn" not in low.replace("your turn was skipped", ""), (kind, r["message"])
+        assert "still your turn" not in low, (kind, r["message"])
+
+
+def test_a_late_turn_alert_says_the_board_has_moved_on(fake):
+    join_room(fake)
+    moved = state(turn={**state()["turn"], "player": "Ben", "you": False},
+                  rows=[{"player": "Ana", "word": "KEY", "a": 1, "b": 0, "kind": "probe", "color": "#FF573E"},
+                        {"player": "Ben", "word": "GAME", "a": 0, "b": 0, "kind": "call", "color": "#14AAA4"}])
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
+    late = shared.event("main", ev("your_turn"))
+    assert late["status"] == "catch_up"
+    assert late["message"].startswith("The board has moved on. ")
+    assert "GAME" in late["message"]

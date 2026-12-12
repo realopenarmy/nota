@@ -60,7 +60,7 @@ What `say` does with a message:
 
 Shared statuses: `shared_created`, `shared_joined`, `invited`, `invites`, `no_invites`, `not_now`, `in_room`, `room_closed`, `started`, `game_active`, `probed`, `wrong_call`, `won`, `not_your_turn`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `left`, `room_closed`, `rate_limited`, `error` (server unreachable); events: `your_turn`, `one_minute_left`, `turn_skipped`, `game_over`, `game_started`, `player_joined`, `player_left`, `invited`, `room_closed`, `vote_cancel` (another player voted to cancel and the round isn't over: `message` plus `question` "Cancel the game?" and `buttons` "Cancel the game" = `vote cancel` / "Keep playing" = `keep playing`, which the engine ignores).
 
-Statuses: `started`, `game_active`, `probed` (clue), `wrong_call`, `won`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `rules`, `guide`, `no_game`, `ignored`.
+Statuses: `started`, `game_active`, `probed` (clue; in shared rooms the clue also passed the turn), `wrong_call`, `won`, `repeat`, `rejected`, `vote_recorded`, `cancelled`, `board`, `scores`, `rules`, `guide`, `no_game`, `ignored`.
 
 Extra fields: `a`, `b` (clue), `length`, `word` + `winner` + `points` (on `won`), `word` + `votes` + `needed` + `active` (votes), `leaderboard`.
 
@@ -68,7 +68,7 @@ Extra fields: `a`, `b` (clue), `length`, `word` + `winner` + `points` (on `won`)
 
 - Clue: A = multiset intersection of letters; B = same letter, same slot from the left.
 - Guess: any word in `data/words_valid.txt`, 1..length letters. A repeat of an already-tried word returns its clue without a new row. A full-length word is a call.
-- Calls are free and unlimited, wrong ones just show their clue. No cap on guesses.
+- Solo: calls are free and unlimited, wrong ones just show their clue; no cap on guesses. Shared rooms: one guess per turn. Every accepted guess that doesn't win, a clue or a call, passes the turn (rejected words and repeats don't). Points never depend on how many guesses were made.
 - Score (winner only): A + 2·B + 10 = 3·length + 10. The leaderboard keeps points and wins per player per chat.
 - Vote: only players who guessed in this game may vote. Active = guessed or voted within 600 s. Passes when valid votes > half of active players; votes of players gone inactive drop off. On pass: reveal, close with no winner, start a new game.
 

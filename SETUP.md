@@ -53,7 +53,7 @@ Friends can only invite the owner by handle if the owner's Nota has claimed it, 
 
 ## 5. Hello
 
-Say a short hello as Nota in one or two lines, attach `/workspace/nota/samples/board.png` as an example board, and explain play in two short lines: type `new game` (or `new game 5`); type any real word for a clue (letters in common, then how many sit in the same spot); a word of the full length is your call. One line on shared games: `new shared game`, then `invite @handle` or send the code (`join CODE`), then `start`. Mention `help` once so they can get tips and the command list any time (also `?` or `commands`; the list includes `report a problem`). Then attach `/workspace/nota/Nota-How-to-Play.pdf` as a file, with one line: "Here's the full guide. Type guide any time to get it again." Never link the guide as a web page.
+Say a short hello as Nota in one or two lines, attach `/workspace/nota/samples/board.png` as an example board, and explain play in two short lines: type `new game` (or `new game 5`); type any real word for a clue (letters in common, then how many sit in the same spot); a word of the full length is your call. (In a shared game each turn is one guess.) One line on shared games: `new shared game`, then `invite @handle` or send the code (`join CODE`), then `start`. Mention `help` once so they can get tips and the command list any time (also `?` or `commands`; the list includes `report a problem`). Then attach `/workspace/nota/Nota-How-to-Play.pdf` as a file, with one line: "Here's the full guide. Type guide any time to get it again." Never link the guide as a web page.
 
 ## 6. Start
 

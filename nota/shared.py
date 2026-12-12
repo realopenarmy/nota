@@ -728,7 +728,7 @@ def _turn_line(st: dict) -> str:
         n = st["length"]
         art = "an" if n in (8, 11, 18) else "a"
         return (f"Your turn, {st['you']} ({_left(st)}). "
-                f"Any word ≤{n} letters = clue; {art} {n}-letter word = your call.")
+                f"One guess per turn: any word up to {n} letters gets a clue; {art} {n}-letter word is your call.")
     return f"{t['player']}'s turn ({_left(st)})."
 
 
@@ -758,9 +758,11 @@ def _opened_message(st: dict, status: str, body: dict) -> str:
     prefix = _opening_line(st)
     if status == "won":
         return f"{prefix}{_over_text(st)}"
+    if status == "wrong_call" and body.get("kind") == "probe" and body.get("next"):
+        return f"{prefix}{me} · {word} {pair}. {body['next']}'s turn now."
     if status == "wrong_call":
         return f"{prefix}{me} played {word}: {pair}. Not it. {_turn_line(st)}"
-    return f"{prefix}{me} · {word} {pair}. Still your turn ({_left(st)})."
+    return f"{prefix}{me} · {word} {pair}. Still your turn ({_left(st)})."  # a server older than 2026-12-12.2
 
 
 def _fingerprint(st: dict) -> str:
@@ -1245,11 +1247,16 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
         return _res("repeat", f"{body['word']} was already tried by {who}: {body['a']}\u2013{body['b']}.")
     pair = f"{body['a']}\u2013{body['b']}"
     if body.get("opened") and s in ("won", "wrong_call", "probed"):
-        return _state_res(s, st, _opened_message(st, s, body))
+        if s == "wrong_call" and body.get("kind") == "probe":
+            s = "probed"  # a clue word: same client status as before, now with the turn passed
+        return _state_res(s, st, _opened_message(st, "wrong_call" if body.get("kind") == "probe" else s, body))
     if s == "won":
         return _state_res("won", st, _over_text(st))
+    if s == "wrong_call" and body.get("kind") == "probe":  # a clue word: it used the turn too
+        return _state_res("probed", st, f"{me} \u00b7 {body['word']} {pair}. {body['next']}'s turn now.")
     if s == "wrong_call":
         return _state_res("wrong_call", st, f"{me} calls {body['word']}: {pair}. Not it. {body['next']}'s turn now.")
+    # a server older than 2026-12-12.2 keeps the turn after a clue word
     return _state_res("probed", st, f"{me} \u00b7 {body['word']} {pair}. Still your turn ({_left(st)}).")
 
 
@@ -1658,7 +1665,7 @@ def event(chat: str, raw: str) -> dict:
         skip = f"{ev['after_skip']} ran out of time. " if ev.get("after_skip") else ""
         if not (active and turn.get("you")):
             # Still show the board: a late wake shouldn't stay silent after a move.
-            return _state_res("catch_up", st, f"{skip}{_catch_up_message(st)}")
+            return _state_res("catch_up", st, f"{skip}The board has moved on. {_catch_up_message(st)}")
         opened = _opening_line(st) if len(st.get("rows") or []) == 1 else ""
         return _state_res("your_turn", st, f"{skip}{opened}{_last_move(st)}{_turn_line(st)}")
     if t == "one_minute_left":
@@ -1706,6 +1713,6 @@ def event(chat: str, raw: str) -> dict:
 
 SHARED_RULES = """Shared games
 new shared game (or new shared game 5, 3–10 letters) opens a room. Invite with invite @handle, or they type join CODE (2–8 players). Invited? Type join (or invites).
-Once a friend has joined, the host plays a word to start the round (it counts as their first guess). Or the host types start (or start 5). Turns are 5 minutes each; type fast in the lobby, or start 5 fast, for 2-minute turns. Then a 1-min warning, then the turn passes. On your turn, any word up to the board's length is a clue A–B; a full-length word is your call. First right call wins (3 per letter + 10).
+Once a friend has joined, the host plays a word to start the round (it counts as their first guess). Or the host types start (or start 5). Turns are 5 minutes each; type fast in the lobby, or start 5 fast, for 2-minute turns. Then a 1-min warning, then the turn passes. On your turn you get one guess, then the turn passes: any word up to the board's length is a clue A–B; a full-length word is your call. A word that isn't in my list, is too long, or was already tried is rejected and doesn't use your turn. First right call wins (3 per letter + 10).
 vote cancel (or cancel): in the lobby the host closes the room; anyone else leaves. Mid-round, more than half of the players ends the round (one player closes the room). Then the host plays a word, or types start, for the next round.
 Also: board, scores, leave, guide, help."""

@@ -15,7 +15,7 @@ about 350 KB gzipped, the free limit is 3 MB) and checked with a substring searc
 | `/rooms` | `name`, `webhook?`, `key?` | `code`, `token`, `state` (caller is host) |
 | `/rooms/{code}/join` | `name`, `webhook?`, `key?` | `token`, `state` (name made unique: "Ana 2") |
 | `/rooms/{code}/state` | `token` | `state` |
-| `/rooms/{code}/guess` | `token`, `word` | `probed`, `wrong_call` (turn passes), `won`, `repeat`, `rejected`, `not_your_turn`, `no_game` |
+| `/rooms/{code}/guess` | `token`, `word` | `wrong_call` (every accepted guess that doesn't win passes the turn; `kind` is `probe` or `call`, `next` is who is up; the old `probed` status is gone), `won`, `repeat`, `rejected`, `not_your_turn`, `no_game` |
 | `/rooms/{code}/vote` | `token` | mid-round, 2+ players: `vote_recorded` or `cancelled` (more than half). Mid-round, 1 player, or the host in lobby/`over`: `room_closed` (others get a `room_closed` event). A non-host in lobby/`over`: same as `leave`. |
 | `/rooms/{code}/keep` | `token` | "Keep playing": mid-round, clears every pending cancel vote for the round (a later vote starts from zero) and sends a `vote_cleared` event to the other players: `votes_cleared` (`cleared`). `no_votes` when none is pending, `no_game` outside a round. Older clients never call it, so their votes stay until the round ends. |
 | `/rooms/{code}/leave` | `token` | `left` (room deleted when the last player leaves) |
