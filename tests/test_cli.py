@@ -261,9 +261,27 @@ def test_setup_md_covers_first_conversation_and_avoids_a_web_guide_link():
     assert "WakeParent" in text
     assert "nota event --chat main" in text
     assert "routine_prompt" in text
+    # 2026-12-11.3: the handle is its own step, confirmed before claiming, and gates the start widget
+    assert "## 4. Your X handle (its own step)" in text
+    assert "handle_missing" in text and "Skip for now" in text
+    assert "Is your X handle @<handle>?" in text and "Never run `handle set` before the owner confirms".replace("`", "\x60") in text
+    assert "do not show the start widget" in text
+    assert "Last step: what's your X handle, so friends can invite you? Or say skip." in text
 
 
 def test_guide_has_report_a_problem_example():
     text = (ROOT / "GUIDE.md").read_text()
     assert "`report a problem`" in text
     assert "I'll draft a short report and show it to you before anything is sent." in text
+
+
+def test_playbook_and_guide_describe_the_handle_reminders():
+    pb = (ROOT / "PLAYBOOK.md").read_text()
+    assert "Last step: what's your X handle, so friends can invite you? Or say skip." in pb
+    assert "handle_nudge" in pb and "handle_missing" in pb
+    assert "never with a handle the owner hasn't confirmed" in pb
+    assert 'and reply only "Turn alerts are on."' not in pb
+    gd = (ROOT / "GUIDE.md").read_text()
+    assert "hasn't turned on invites by handle yet" in gd and "hasn't set up invites" not in gd
+    assert (ROOT / "VERSION").read_text().strip() == "2026-12-11.3"
+    assert (ROOT / "CHANGELOG.md").read_text().split("## ")[1].startswith("2026-12-11.3")

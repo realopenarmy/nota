@@ -2,6 +2,17 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-11.3
+
+Nota now asks for your X handle as its own step, so friends can invite you.
+
+- **Handle step in setup.** SETUP.md asks for the X handle on its own, never bundled with the webhook key, and no longer shows "Start a game / Later" while that question is open (it shows only once the handle is set or skipped). Right after `nota webhook set` saves the key, the reply is "Turn alerts are on. Last step: what's your X handle, so friends can invite you? Or say skip." (only while no handle is saved and the owner hasn't skipped).
+- **Confirm, never guess.** If Nota has the owner's own X connector with an authenticated-user ("me") lookup, it reads the handle there and asks "Is your X handle @x? Yes / No, it's different / Skip for now" before running `nota handle set`. With no connector it asks plainly (a widget with "Skip for now", or just type it). It never claims a handle the owner hasn't confirmed.
+- **`setup-status` flags it.** New `handle_missing`: true whenever no handle is saved and the offer isn't `skipped`, even after it was `asked`. The `setup status` reply then ends with the handle question.
+- **A nudge, at most once a day.** While a handle is missing, `new shared game` and `join` replies get one line: "Friends can't invite you by @handle yet. Tell me your X handle to turn that on." (`handle_nudge` is true on that reply). Never in `nota event` runs, never after skip.
+- **Friendlier invite reply.** When the invited handle isn't claimed: "@x hasn't turned on invites by handle yet (their Nota may not have their X handle). Send them the code K7P3. If they have Nota, they can tell it their X handle."
+- **Server unchanged.** Still 2026-12-11.2; no deploy needed. These are client and playbook changes only.
+
 ## 2026-12-11.2
 
 Nota now notices when its turn alerts start failing and repairs them on its own.

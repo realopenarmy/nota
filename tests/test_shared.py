@@ -473,7 +473,8 @@ def test_invite_sent_and_not_set_up_messages(fake):
     r = say("invite @ben @cy")
     assert fake.calls[-1] == ("/rooms/K7P3/invite", {"token": "t" * 48, "handles": ["@ben", "@cy"]})
     assert r["status"] == "invited"
-    assert r["message"] == "Invite sent to @ben. @cy hasn't set up invites yet. Send them the code K7P3."
+    assert r["message"] == ("Invite sent to @ben. @cy hasn't turned on invites by handle yet (their Nota may not have "
+                            "their X handle). Send them the code K7P3. If they have Nota, they can tell it their X handle.")
 
 
 def test_invite_queued_and_busy_give_the_code(fake):
@@ -955,3 +956,116 @@ def test_released_handle_taken_by_another_nota_turns_invites_off(fake):
     st = shared.setup_status()
     assert st["handle"] is None and st["ask_handle"] is False
 
+
+
+# ---------- 2026-12-11.3: the handle is asked for, not forgotten ----------
+
+def test_setup_status_flags_a_missing_handle_even_after_asked(fake):
+    r = shared.setup_status()
+    assert r["handle_missing"] is True and r["ask_handle"] is True
+    assert "tell me your X handle" in r["message"]
+    r = shared.setup_status(handle_offer="asked")
+    assert r["ask_handle"] is False and r["handle_missing"] is True
+    r = shared.setup_status(handle_offer="skipped")
+    assert r["handle_missing"] is False and "tell me your X handle" not in r["message"]
+
+
+def test_setup_status_handle_missing_clears_when_set(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    assert shared.setup_status()["handle_missing"] is False
+
+
+def test_webhook_set_asks_for_the_handle_as_the_last_step(fake, capsys):
+    assert cli.main(["webhook", "set", "--url", "https://hooks.example/x", "--key", "crsr_secret123"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["handle_missing"] is True
+    assert out["message"] == ("Turn alerts are on. Last step: what's your X handle, so friends can invite you? "
+                              "Or say skip.")
+    assert "crsr_secret123" not in json.dumps(out)
+    assert shared.load_setup()["handle_offer"] == "asked"
+    assert shared.setup_status()["handle_missing"] is True
+
+
+def test_webhook_set_is_plain_once_the_handle_is_set_or_skipped(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    r = shared.set_webhook(None, "https://hooks.example/x", "k")
+    assert r["message"] == "Turn alerts are on." and r["handle_missing"] is False
+
+
+def test_webhook_set_after_skip_does_not_ask_again(fake):
+    shared.setup_status(handle_offer="skipped")
+    r = shared.set_webhook(None, "https://hooks.example/x", "k")
+    assert r["message"] == "Turn alerts are on." and r["handle_missing"] is False
+    assert shared.load_setup()["handle_offer"] == "skipped"
+
+
+def test_webhook_clear_has_no_handle_question(fake):
+    r = shared.set_webhook(None, None, None)
+    assert "message" not in r
+
+
+def join_ok(fake, code="K7P3"):
+    fake.replies["join"] = (201, {"ok": True, "status": "joined", "code": code, "token": "u" * 48,
+                                  "state": state(code=code, status="lobby", turn=None, you="Ben")})
+
+
+def test_nudge_on_new_shared_game_and_join_once_a_day(fake, monkeypatch):
+    clock = [1_000_000.0]
+    monkeypatch.setattr(shared.time, "time", lambda: clock[0])
+    join_ok(fake)
+    r = join_room(fake)
+    assert r["message"].endswith(shared.HANDLE_NUDGE) and r["handle_nudge"] is True
+    # the same day: quiet, whether they open or join another room (new chats stand in for later games)
+    r = say("join K7P3", chat="c2", player="Ben")
+    assert r["status"] == "shared_joined" and shared.HANDLE_NUDGE not in r["message"] and "handle_nudge" not in r
+    clock[0] += 23 * 3600
+    assert shared.HANDLE_NUDGE not in say("join K7P3", chat="c3", player="Ben")["message"]
+    clock[0] += 2 * 3600
+    r = say("join K7P3", chat="c4", player="Ben")
+    assert r["message"].endswith(shared.HANDLE_NUDGE)
+
+
+def test_nudge_stays_quiet_after_skip(fake):
+    shared.setup_status(handle_offer="skipped")
+    join_ok(fake)
+    assert shared.HANDLE_NUDGE not in join_room(fake)["message"]
+    assert "handle_nudge" not in say("join K7P3", chat="other", player="Ben")
+
+
+def test_nudge_stays_quiet_with_a_handle(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    assert shared.HANDLE_NUDGE not in join_room(fake)["message"]
+
+
+def test_nudge_is_never_added_to_events_or_other_replies(fake):
+    join_room(fake)  # uses today's nudge
+    shared.save_webhook("https://hooks.example/x", "k")
+    for text in ("board", "scores", "help", "invites"):
+        r = say(text)
+        assert shared.HANDLE_NUDGE not in r.get("message", "")
+    # an event run is never nudged, even when a nudge is due
+    d = shared.load_setup()
+    d.pop("handle_nudge_at", None)
+    shared._save_setup(d)
+    r = cli.finish({"status": "shared_joined", "message": "x", "renders": []}, "main", "event")
+    assert shared.HANDLE_NUDGE not in r["message"] and "handle_nudge" not in r
+    assert "handle_nudge_at" not in shared.load_setup()
+
+
+def test_handle_nudge_helper_honours_the_clock(fake):
+    assert shared.handle_nudge(now=5_000_000.0) == shared.HANDLE_NUDGE
+    assert shared.handle_nudge(now=5_000_100.0) is None
+    assert shared.handle_nudge(now=5_000_000.0 + 24 * 3600) == shared.HANDLE_NUDGE
+
+
+def test_invite_reply_for_two_unset_handles(fake):
+    join_room(fake)
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "cy", "status": "not_set_up"}, {"handle": "dee", "status": "not_set_up"}],
+                                    "state": state(status="lobby", turn=None)})
+    r = say("invite @cy @dee")
+    assert r["message"].startswith("@cy and @dee haven't turned on invites by handle yet (their Notas may not have "
+                                   "their X handles). Send them the code K7P3.")

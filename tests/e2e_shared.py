@@ -146,7 +146,7 @@ def invite_checks(server: str, key: str, hooks: "Hooks", ana: "Player", ben: "Pl
     r = ana.say(f"invite @{bh} @{nobody}")
     check("invite reply: sent + not set up with the code",
           r["status"] == "invited" and f"Invite sent to @{bh}." in r["message"]
-          and f"@{nobody} hasn't set up invites yet. Send them the code {code}." in r["message"], str(r))
+          and f"@{nobody} hasn't turned on invites by handle yet" in r["message"] and f"Send them the code {code}." in r["message"], str(r))
     got = hooks.wait("Ben", "invited")
     check("Ben's webhook gets the invite event", len(got) == 1 and got[0]["room"] == code, str(got))
     if got:

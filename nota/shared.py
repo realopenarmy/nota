@@ -151,6 +151,9 @@ def show_handle() -> dict:
 # ---------- setup status (first conversation + after an update) ----------
 
 HANDLE_PROMPT = "Want friends to invite you by your X handle? Tell me yours, or say skip."
+HANDLE_LAST_STEP = "Last step: what's your X handle, so friends can invite you? Or say skip."
+HANDLE_NUDGE = "Friends can't invite you by @handle yet. Tell me your X handle to turn that on."
+HANDLE_NUDGE_EVERY_S = 24 * 3600
 OFFER_STATES = ("pending", "asked", "skipped", "set")
 
 # Canonical prompt for the "Nota turn alerts" webhook routine. SETUP.md and after-update copy this as is.
@@ -194,6 +197,25 @@ def _mark_handle_offer(state: str) -> None:
     d = load_setup()
     d["handle_offer"] = state
     _save_setup(d)
+
+
+def handle_missing() -> bool:
+    """No X handle saved and the owner didn't say skip (even if they were asked and never answered)."""
+    return load_handle() is None and load_setup().get("handle_offer") != "skipped"
+
+
+def handle_nudge(now: float | None = None) -> str | None:
+    """The one-line reminder to give an X handle, at most once a day, only while a handle is missing.
+    Returns the line (and records the time) or None. Never used in event runs."""
+    if not handle_missing():
+        return None
+    now = time.time() if now is None else now
+    d = load_setup()
+    if now - float(d.get("handle_nudge_at") or 0) < HANDLE_NUDGE_EVERY_S:
+        return None
+    d["handle_nudge_at"] = now
+    _save_setup(d)
+    return HANDLE_NUDGE
 
 
 def _version() -> str:
@@ -463,8 +485,11 @@ def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
         _save_alerts(d)
     parts = [("Turn alerts look broken." if pr["webhook_ok"] is False else "Turn alerts are on.") if hook
              else "Turn alerts are off."]
+    missing = not rec and offer != "skipped"
     if rec:
         parts.append(f"Invites are on for @{rec['handle']}.")
+    elif missing:
+        parts.append("Invites aren't on yet: tell me your X handle to turn them on.")
     else:
         parts.append("Invites aren't on yet.")
     return {
@@ -480,6 +505,7 @@ def setup_status(handle_offer: str | None = None, ping: bool = True) -> dict:
         "handle": f"@{rec['handle']}" if rec else None,
         "handle_offer": offer,
         "ask_handle": ask,
+        "handle_missing": missing,
         "handle_prompt": HANDLE_PROMPT if ask else None,
         "routine_prompt": TURN_ALERT_PROMPT,
         "already_registered": bool(hook or rec),
@@ -1148,8 +1174,15 @@ def set_webhook(chat: str | None, url: str | None, key: str | None) -> dict:
                     pushed.append(rec["room"])
             except ServerError:
                 pass
-    return {"status": "ok", "webhook": bool(url), "key": bool(key), "rooms_updated": pushed,
-            "handle_updated": _refresh_handle_hook()}
+    out = {"status": "ok", "webhook": bool(url), "key": bool(key), "rooms_updated": pushed,
+           "handle_updated": _refresh_handle_hook()}
+    if url:
+        missing = handle_missing()
+        out["handle_missing"] = missing
+        out["message"] = "Turn alerts are on." + (f" {HANDLE_LAST_STEP}" if missing else "")
+        if missing and (load_setup().get("handle_offer") or "pending") == "pending":
+            _mark_handle_offer("asked")
+    return out
 
 
 # ---------- direct invites ----------
@@ -1204,7 +1237,9 @@ def invite(chat: str, raw: list[str]) -> dict:
         parts.append(f"Couldn't reach {_join_names(busy)}'s Nota just now. Send them the code {code}.")
     if unset:
         verb = "hasn't" if len(unset) == 1 else "haven't"
-        parts.append(f"{_join_names(unset)} {verb} set up invites yet. Send them the code {code}.")
+        poss = "their Nota may not have their X handle" if len(unset) == 1 else "their Notas may not have their X handles"
+        parts.append(f"{_join_names(unset)} {verb} turned on invites by handle yet ({poss}). "
+                     f"Send them the code {code}. If they have Nota, they can tell it their X handle.")
     if bad:
         parts.append(f"{_join_names(bad)} {'isn' if len(bad) == 1 else 'aren'}'t X handles.")
     fp = _fingerprint(body["state"]) if isinstance(body.get("state"), dict) else None

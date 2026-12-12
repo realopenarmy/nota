@@ -171,6 +171,12 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     files = [str(f) for f in (res.get("files") or [])]
     out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint")}
     out["command"] = cmd
+    if (cmd in ("shared_new", "shared_join", "join_invite") and out.get("status") in ("shared_created", "shared_joined")
+            and not out.get("duplicate")):
+        line = shared.handle_nudge()  # no handle yet: one reminder a day (never in an event run)
+        if line:
+            out["message"] = (out.get("message", "") + "\n" + line).strip()
+            out["handle_nudge"] = True
     if cmd != "event" and out.get("status") != "ignored":
         # alerts_broken / alerts_hint / handle_notice for the playbook (not in a routine run: it can't repair itself)
         out.update(shared.pending_notices())

@@ -87,3 +87,5 @@ Deploy with `npx wrangler deploy` (needs a Cloudflare login), or without wrangle
 MCP `execute` tool. It uploads the Worker with the same bindings as `wrangler.jsonc` and turns on workers.dev.
 No secrets are kept in this folder. Note that an upload keeps secrets already set on the Worker; remove one with
 `DELETE /accounts/{account}/workers/scripts/nota-server/secrets/TEST_KEY`.
+
+Note (2026-12-11.3): the server is unchanged (still 2026-12-11.2). An unclaimed handle still comes back as `not_set_up`; only the client's wording of it changed ("hasn't turned on invites by handle yet..."), and the handle reminders live in the client.
