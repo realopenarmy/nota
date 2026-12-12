@@ -84,8 +84,8 @@ def test_cards_stay_portrait(tmp_path):
             assert im.height == render.MIN_H
 
 
-def test_long_board_has_room_for_the_footer(tmp_path):
-    """Hidden-guess banner must be counted in the height so the footer does not sit on the last row."""
+def test_long_board_shows_every_guess_and_keeps_the_footer(tmp_path):
+    """Fifteen 9-letter guesses: all of them fit as tiles (shrunk), the picture stays under the cap."""
     from nota import rules
     from nota.game import PALETTE
     words = ["cat", "dog", "map", "chip", "camp", "champ", "pianos", "onions", "scoops",
@@ -95,11 +95,87 @@ def test_long_board_has_room_for_the_footer(tmp_path):
     for i, w in enumerate(words):
         a, b = rules.clue("CHAMPIONS", w)
         rows.append(_row(players[i % 4], w, a, b, color=PALETTE[i % 4]))
+    lay = render.board_layout(9, rows)
+    assert lay["compact"] == 0 and lay["cols"] == 1
     path = tmp_path / "long.png"
     render.render_board({"kind": "board", "game": "t", "length": 9, "rows": rows}, path)
     with Image.open(path) as im:
         assert im.width == render.BOARD_W
         assert im.height % 60 == 0
         assert im.height <= render.MAX_PAPER_H
-        # 12 visible 9-letter rows plus the "+ earlier" line need more than a 6-row board
-        assert im.height >= 2460
+        assert im.height >= 2400  # fifteen rows need nearly the whole height
+
+
+# ---------- board layout: every guess is on the board ----------
+
+def _rows(n, k):
+    return [_row("@a%d" % (i % 3), "".join("ABCDEFGHIJ"[(i + j) % 10] for j in range(n)), i % 3, i % 2, "call")
+            for i in range(k)]
+
+
+def test_up_to_five_four_letter_guesses_look_like_today():
+    g = render._geometry(4)
+    for k in range(1, 6):
+        lay = render.board_layout(4, _rows(4, k))
+        assert (lay["cols"], lay["tile"], lay["compact"]) == (1, g["tile"], 0) and lay["tile"] == 280
+        assert lay["secret_tile"] == 280 and lay["pitch"] == 330 and lay["first"] == 612
+    assert render.board_layout(4, _rows(4, 5))["h"] == 2400  # same height as before
+
+
+def test_tiles_shrink_in_steps_then_two_columns_then_compact_lines_for_four_letters():
+    lays = {k: render.board_layout(4, _rows(4, k)) for k in range(1, 61)}
+    assert lays[6]["cols"] == 1 and lays[6]["tile"] < 280 and lays[6]["compact"] == 0  # no fold at 6
+    assert lays[16]["cols"] == 1 and lays[16]["tile"] == render.MIN_TILE               # one column down to the minimum
+    assert lays[17]["cols"] == 2 and lays[17]["tile"] >= render.MIN_TILE and lays[17]["compact"] == 0
+    first_compact = min(k for k, l in lays.items() if l["compact"])
+    assert first_compact > 17
+    for k in range(1, first_compact):
+        assert lays[k]["compact"] == 0                       # compact lines only past two full columns
+    assert lays[first_compact - 1]["cols"] == 2
+    assert lays[first_compact]["cols"] == 2 and lays[first_compact]["compact"] >= 1
+    prev = 0
+    for k in range(1, 61):
+        lay = lays[k]
+        assert lay["h"] <= render.MAX_PAPER_H
+        assert lay["tile"] >= render.MIN_TILE and lay["secret_tile"] >= min(render.SECRET_MIN_TILE, 280)
+        assert lay["compact"] >= prev and lay["compact"] <= k   # grows steadily, never more than there are guesses
+        assert lay["per_col"] * lay["cols"] >= k - lay["compact"]  # every other guess has a tile slot
+        prev = lay["compact"]
+
+
+def test_longer_words_never_get_two_columns_but_still_show_every_guess():
+    for n in (5, 6, 8, 10):
+        assert render._two_col_geometry(n)["max_tile"] < render.MIN_TILE
+        for k in (3, 12, 25, 40):
+            lay = render.board_layout(n, _rows(n, k))
+            assert lay["cols"] == 1 and lay["h"] <= render.MAX_PAPER_H
+            assert lay["tile"] >= min(render.MIN_TILE, render._geometry(n)["tile"])
+            assert lay["per_col"] >= k - lay["compact"]
+    assert render.board_layout(6, _rows(6, 10))["compact"] == 0
+    assert render.board_layout(6, _rows(6, 25))["compact"] > 0
+    assert render.board_layout(10, _rows(10, 14))["compact"] == 0  # 10 letters: more rows than the old 12 cap fit as tiles
+
+
+def test_compact_lines_hold_the_oldest_guesses_in_order():
+    rows = _rows(4, 40)
+    lay = render.board_layout(4, rows)
+    flat = [r for line in lay["compact_lines"] for r in line]
+    assert flat == rows[:lay["compact"]]
+    assert len(lay["compact_lines"]) >= 1 and lay["compact"] + lay["per_col"] * 2 >= 40
+
+
+def test_render_draws_all_guesses_and_no_fold_text(tmp_path):
+    import inspect
+    assert "earlier guess" not in inspect.getsource(render)
+    assert not hasattr(render, "MAX_ROWS")
+    for n, k in ((4, 6), (4, 17), (4, 40), (6, 25), (10, 30)):
+        path = tmp_path / f"b{n}-{k}.png"
+        render.render_board({"kind": "board", "game": "t", "length": n, "rows": _rows(n, k)}, path)
+        with Image.open(path) as im:
+            assert im.width == render.BOARD_W and im.height % 60 == 0 and im.height <= render.MAX_PAPER_H
+
+
+def test_call_tag_and_clue_size_rules():
+    assert render.CLUE_MIN_PX == 72 and render.CALL_TAG_MIN_TILE == 150
+    lay = render.board_layout(4, _rows(4, 40))
+    assert lay["pitch"] * 0.62 >= render.CLUE_MIN_PX  # even the smallest rows leave room for 72 px clues

@@ -2,6 +2,17 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-12.3
+
+The board picture now shows every guess: tiles shrink, then a second column opens, then the oldest guesses become text lines.
+
+- **No more "+ N earlier guesses".** Before, a board kept only the latest 5 to 12 rows and folded the rest into a line. Now every guess is on the picture, in solo and shared games, for words of 3 to 10 letters.
+- **Tiles shrink in steps.** Guesses 1 to 5 of a 4-letter word look exactly as before. When the next row wouldn't fit under the height cap (2520 px), the tiles get a little smaller (8 px steps) so all rows fit in one column, down to 100 px tiles.
+- **Two columns.** Past that, 4-letter (and shorter) boards split in two: oldest first, left column top to bottom, then the right. Longer words are too wide for two readable columns, so they go straight to the next step.
+- **Text lines.** When the board is full at the smallest size, the oldest guesses become compact lines like "TIDE 0–0 · CORN 0–0 · SLAB 2–0" at the top of the guesses (wrapping as needed); the newest stay as tiles.
+- **Readable.** Clue numbers stay at least 72 px and names stay readable. The small CALL tag is dropped when tiles are smaller than at the start, or in two columns.
+- **Client only.** The server stays at 2026-12-12.2 (deployed); nothing to redeploy.
+
 ## 2026-12-12.2
 
 A win is now worth 1 point, shared games are one guess per turn, and a cancel vote can be taken back: "Keep playing" clears it for everyone.

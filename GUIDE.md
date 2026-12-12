@@ -86,7 +86,10 @@ Nota answers each guess with one wide, landscape picture, so it fills the chat a
 
 - At the top: the title, how many letters, and an empty row of slots for the hidden word.
 - One row per guess, oldest first: the player's name and colour dot on the left, the letter tiles in the middle (shorter words fill from the left), and the clue **A–B** in red on the right edge. A full-length guess is marked **CALL**.
-- The picture grows with the number of guesses. Up to the latest 12 rows are drawn; older ones are summarised as "+ N earlier guesses".
+- Every guess stays on the board. The picture gets taller with the number of guesses, up to a limit, and then it adapts so nothing is dropped, in this order:
+- **Tiles shrink.** The first few guesses use big tiles. When the next row would not fit, the tiles get a little smaller, one step at a time, down to a minimum size that is still easy to read on a phone. The clue numbers stay large and the names stay readable.
+- **Two columns.** When one column would need tiles smaller than that, the board splits into two columns: the oldest guesses fill the left column from top to bottom, then the right one. (This is for short words, up to 4 letters; longer words are too wide to sit side by side at a readable size.) The small **CALL** tag is dropped once tiles are smaller than the first few, or in two columns, but a full-length guess is still a call.
+- **Text lines for the oldest guesses.** When the board is full at the smallest size, the oldest guesses become compact text lines at the top of the guesses, such as "TIDE 0–0 · CORN 0–0 · SLAB 2–0", and the newest guesses stay as tiles. Every clue is still on the board.
 
 ## The clue: A–B
 
