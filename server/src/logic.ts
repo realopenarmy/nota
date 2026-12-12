@@ -81,6 +81,24 @@ export function votesNeeded(players: number): number {
   return Math.floor(players / 2) + 1;
 }
 
+/** A repeat cancel vote re-alerts the players who haven't voted at most this often (per round). */
+export const REVOTE_ALERT_MS = 60_000;
+
+/** Cast a cancel vote. Voting twice changes nothing (already = true). */
+export function castVote(votes: string[], id: string): { votes: string[]; already: boolean } {
+  return votes.includes(id) ? { votes, already: true } : { votes: [...votes, id], already: false };
+}
+
+/** Should a vote alert go out now? A new vote always alerts; a repeat only when the last alert is old enough. */
+export function voteAlertDue(already: boolean, lastAlertAt: number | undefined, now: number): boolean {
+  return !already || lastAlertAt === undefined || now - lastAlertAt >= REVOTE_ALERT_MS;
+}
+
+/** "Keep playing": drop every pending cancel vote for the round. */
+export function clearVotes(votes: string[]): { votes: string[]; cleared: number } {
+  return { votes: [], cleared: votes.length };
+}
+
 /** Newline-wrapped word blob membership (lowercase words, one per line). */
 export function inBlob(blob: string, word: string): boolean {
   const w = word.toLowerCase();

@@ -2,6 +2,17 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-12.2
+
+A cancel vote can now be taken back: "Keep playing" clears it for everyone.
+
+- **Keep playing is a command.** Tapping "Keep playing" under a cancel alert (or typing `keep playing`) used to do nothing, so the earlier cancel vote stayed counted for the rest of the round, and a later `vote cancel` from the other player ended the game at once. Now it tells the server to clear every pending cancel vote for the round.
+- **Everyone is told.** The other players' Notas get "@x wants to keep playing. The cancel vote was cleared." with the board. Your own reply is "OK, the cancel vote was cleared. The game goes on." ("Nobody has voted to cancel. The game goes on." when none was pending).
+- **Fresh start.** After a clear, the next `vote cancel` starts from zero and alerts the others again. The cancel alert now ends "Type vote cancel to agree, or keep playing to clear the vote."
+- **Repeat votes.** If you type `vote cancel` again while your vote is still pending, the players who haven't voted are reminded, at most once a minute (before, a repeat vote sent nothing).
+- **Older clients keep working.** They never call keep playing, so for them votes behave as before; an older server answers 404 and the client stays quiet.
+- **Server 2026-12-12.2.** Needs a deploy of `nota-server`: new `/rooms/CODE/keep` route, `vote_cleared` event, and the repeat-vote reminder.
+
 ## 2026-12-12.1
 
 Nota now says clearly whose move it is and what to do when a shared game is waiting to start.

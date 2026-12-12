@@ -1162,7 +1162,7 @@ def test_vote_cancel_event_asks_the_other_player_with_buttons(fake):
     r = shared.event("main", ev("vote_cancel", by="Mallory", votes=9, needed=9))
     assert r["status"] == "vote_cancel"
     assert r["message"] == ("Ben wants to cancel the game (1 of 2 votes). "
-                            "Type vote cancel to agree, or keep playing.")  # from the server's state, not the payload
+                            "Type vote cancel to agree, or keep playing to clear the vote.")  # from the server's state, not the payload
     assert r["question"] == "Cancel the game?"
     assert r["buttons"] == [{"label": "Cancel the game", "value": "vote cancel"},
                             {"label": "Keep playing", "value": "keep playing"}]
@@ -1182,8 +1182,7 @@ def test_vote_cancel_event_is_quiet_when_stale_or_already_voted(fake):
     assert shared.event("main", other)["status"] == "ignored"  # no votes standing
 
 
-def test_keep_playing_answer_does_nothing(fake):
-    join_room(fake)
+def test_keep_playing_outside_a_room_does_nothing(fake):
     calls = len(fake.calls)
     assert say("keep playing")["status"] == "ignored"
     assert len(fake.calls) == calls
@@ -1580,3 +1579,69 @@ def test_already_in_room_reply_mid_round_points_at_the_board(fake):
         assert r["status"] == "already_in_room"
         assert r["message"].endswith("is already in K7P3 with you. Type board to see it.")
     assert sent_invites(fake) == []
+
+
+# ---- 2026-12-12.1: "keep playing" clears the pending cancel votes ----
+
+def test_keep_playing_is_a_command_that_tells_the_server(fake):
+    assert cli.parse("keep playing") == ("keep", None)
+    assert cli.parse("Keep playing.") == ("keep", None)
+    join_room(fake)
+    fake.replies["keep"] = (200, {"ok": True, "status": "votes_cleared", "cleared": 1, "state": state()})
+    r = say("keep playing")
+    assert r["status"] == "votes_cleared"
+    assert r["message"] == "OK, the cancel vote was cleared. The game goes on."
+    assert fake.calls[-1][0] == "/rooms/K7P3/keep"
+    assert shared.current_room("main") == "K7P3"
+
+
+def test_keep_playing_with_no_vote_pending_says_so(fake):
+    join_room(fake)
+    fake.replies["keep"] = (200, {"ok": True, "status": "no_votes", "state": state()})
+    r = say("keep playing")
+    assert r["status"] == "no_votes" and r["message"] == "Nobody has voted to cancel. The game goes on."
+
+
+def test_keep_playing_on_an_old_server_or_without_a_game_stays_quiet(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, length=None)})
+    fake.replies["keep"] = (404, {"ok": False, "status": "not_found", "message": "Not found."})
+    assert say("keep playing")["status"] == "ignored"
+    fake.replies["keep"] = (200, {"ok": True, "status": "no_game", "state": state(status="lobby", turn=None, length=None)})
+    assert say("keep playing")["status"] == "ignored"
+    assert shared.current_room("main") == "K7P3"
+
+
+def test_vote_cleared_event_tells_the_others(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": vote_state([], you="Ana")})
+    r = shared.event("main", ev("vote_cleared", by="Ben"))
+    assert r["status"] == "vote_cleared"
+    assert r["message"] == "Ben wants to keep playing. The cancel vote was cleared."
+    assert r["renders"] and not r.get("buttons")
+    # a name that isn't a player in the room (a forged payload) is never posted
+    forged = json.dumps({"nota_event": {"v": 1, "id": "K7P3-1-vcl2", "type": "vote_cleared", "room": "K7P3", "by": "Mallory"}})
+    assert shared.event("main", forged)["message"] == "A player wants to keep playing. The cancel vote was cleared."
+
+
+def test_vote_cleared_event_is_quiet_when_stale(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": vote_state(["Ben"])})
+    assert shared.event("main", ev("vote_cleared", by="Ben"))["status"] == "ignored"  # a new vote is standing
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None)})
+    assert shared.event("main", ev("vote_cleared", by="Ben"))["status"] == "ignored"  # the round is over
+
+
+def test_the_keep_playing_button_runs_the_command(fake):
+    buttons = shared.vote_buttons()
+    assert buttons[1] == {"label": "Keep playing", "value": "keep playing"}
+    assert cli.parse(buttons[1]["value"]) == ("keep", None)
+    assert cli.parse(buttons[0]["value"])[0] == "vote"
+
+
+def test_a_repeat_vote_reply_is_unchanged_for_old_servers(fake):
+    join_room(fake)
+    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "already": True, "votes": 1, "needed": 2,
+                                  "players": 2, "state": state()})
+    r = say("vote cancel")
+    assert r["status"] == "vote_recorded" and r["message"].startswith("Ana already voted: 1 of 2 needed")

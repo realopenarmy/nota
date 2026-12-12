@@ -29,6 +29,7 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
     (re.compile(r"^\s*cancel\s*[.!]*\s*$", re.I), "cancel"),
+    (re.compile(r"^\s*keep\s+playing\s*[.!]*\s*$", re.I), "keep"),
     (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board"),
     (re.compile(r"^\s*(scores?|leaderboard)\s*[?.!]*\s*$", re.I), "scores"),
     (re.compile(r"^\s*(help|commands|\?)\s*[?.!]*\s*$", re.I), "help"),
@@ -128,6 +129,8 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return shared.new_in_room(chat)
     if cmd in ("vote", "cancel"):
         return shared.vote(chat)
+    if cmd == "keep":
+        return shared.keep_playing(chat)
     if cmd == "board":
         return shared.status(chat)
     if cmd == "scores":
@@ -227,6 +230,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         return finish(shared.not_now(chat), chat, cmd)  # the invite card's second button: harmless anywhere
     if cmd == "invite" and not in_room:
         return finish(shared.invite(chat, []), chat, cmd)
+    if cmd == "keep" and not in_room:
+        return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # nothing to keep outside a room
     if cmd in SHARED_ONLY and not in_room:
         cmd, word = "bare", COMMAND_WORDS[cmd]  # plain word in solo play, exactly as before
     if in_room or cmd in ("shared_new", "shared_new_confirm", "shared_join"):

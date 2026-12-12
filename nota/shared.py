@@ -1456,8 +1456,22 @@ def invite_buttons(room: str) -> list[dict]:
 
 
 def vote_buttons() -> list[dict]:
-    """The question widget under a vote-to-cancel alert. "Keep playing" is not a command: Nota stays quiet."""
+    """The question widget under a vote-to-cancel alert. "Keep playing" runs the keep playing command: it clears
+    the pending cancel votes on the server and tells the other players."""
     return [{"label": "Cancel the game", "value": "vote cancel"}, {"label": "Keep playing", "value": "keep playing"}]
+
+
+def keep_playing(chat: str) -> dict:
+    """keep playing (the second vote button): clear the pending cancel votes for this round, and tell the others."""
+    rec, body, alt = _act(chat, "keep")
+    if body is None:
+        return alt
+    s = body.get("status")
+    if s == "votes_cleared":
+        return _res("votes_cleared", "OK, the cancel vote was cleared. The game goes on.", fingerprint=_fingerprint(body["state"]))
+    if s == "no_votes":
+        return _res("no_votes", "Nobody has voted to cancel. The game goes on.", fingerprint=_fingerprint(body["state"]))
+    return _res("ignored", "")  # no game running, or an older server that doesn't know keep playing
 
 
 def not_now(chat: str) -> dict:
@@ -1554,7 +1568,7 @@ def _invite_event(chat: str, ev: dict) -> dict:
 # ---------- webhook events ----------
 
 EVENT_TYPES = {"your_turn", "one_minute_left", "turn_skipped", "game_over", "game_started", "player_joined",
-               "player_left", "invited", "room_closed", "vote_cancel"}
+               "player_left", "invited", "room_closed", "vote_cancel", "vote_cleared"}
 
 
 def _is_ping(raw: str) -> bool:
@@ -1666,8 +1680,15 @@ def event(chat: str, raw: str) -> dict:
         others = [v for v in voters if v != st["you"]]
         by = others[-1] if others else "A player"
         msg = (f"{by} wants to cancel the game ({votes['count']} of {votes['needed']} votes). "
-               "Type vote cancel to agree, or keep playing.")
+               "Type vote cancel to agree, or keep playing to clear the vote.")
         return _state_res("vote_cancel", st, msg) | {"question": "Cancel the game?", "buttons": vote_buttons()}
+    if t == "vote_cleared":
+        votes = st.get("votes") or {}
+        if not active or votes.get("count"):
+            return _res("ignored", "", stale=True)  # the round ended, or a new vote is already standing
+        names = {p["name"] for p in st.get("players") or []}
+        by = ev.get("by") if ev.get("by") in names and ev.get("by") != st["you"] else "A player"
+        return _state_res("vote_cleared", st, f"{by} wants to keep playing. The cancel vote was cleared.")
     if t == "game_started":
         if not active:
             return _res("ignored", "", stale=True)

@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
-  parseWordLength, applyTurnPace, uniqueName, validWebhookUrl, votesNeeded, winPoints,
+  parseWordLength, applyTurnPace, uniqueName, validWebhookUrl, votesNeeded, winPoints, castVote, clearVotes, voteAlertDue,
   INVITE_TTL_MS, INVITE_WEBHOOK_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
   NORMAL_TURN_MS, FAST_TURN_MS, GRACE_MS,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
@@ -39,7 +39,7 @@ interface Player {
 interface Row { player: string; word: string; a: number; b: number; kind: Kind; t: number }
 interface Game {
   secret: string; startedAt: number; rows: Row[]; turn: string; turnStart: number; deadline: number;
-  skipAt: number; nudged: boolean; turnSeq: number; votes: string[]; skipsInRow: number;
+  skipAt: number; nudged: boolean; turnSeq: number; votes: string[]; voteAlertAt?: number; skipsInRow: number;
 }
 interface Last {
   status: "won" | "cancelled" | "timeout" | "abandoned"; word: string; winner: string | null;
@@ -205,6 +205,7 @@ export class Room extends DurableObject<Env> {
     turn_skipped: "Your turn was skipped",
     game_over: "The game is over",
     vote_cancel: "A player wants to cancel the game",
+    vote_cleared: "A player wants to keep playing, the cancel vote was cleared",
     game_started: "The game has started",
     player_joined: "A player joined",
     player_left: "A player left",
@@ -594,22 +595,48 @@ export class Room extends DurableObject<Env> {
       this.finish("cancelled", null, 0, Date.now());
       return this.closeRoom(me, { word: g.secret, last: r.last });
     }
-    const already = g.votes.includes(me.id);
-    if (!already) g.votes.push(me.id);
+    const now = Date.now();
+    const cast = castVote(g.votes, me.id);
+    const already = cast.already;
+    g.votes = cast.votes;
     const needed = votesNeeded(r.players.length);
     if (g.votes.length < needed) {
-      // Tell the players who haven't voted yet (their own Nota's alert), once per new vote.
-      const out = already ? [] : r.players.filter((p) => !g.votes.includes(p.id)).map((p) =>
-        this.ev("vote_cancel", p, { by: me.name, votes: g.votes.length, needed, players: r.players.length }));
+      // Tell the players who haven't voted yet (their own Nota's alert): on every new vote, and on a repeat
+      // vote at most once a minute (the voter may be nudging a friend who missed it).
+      const alert = voteAlertDue(already, g.voteAlertAt, now);
+      if (alert) g.voteAlertAt = now;
+      const out = alert ? r.players.filter((p) => !g.votes.includes(p.id)).map((p) =>
+        this.ev("vote_cancel", p, { by: me.name, votes: g.votes.length, needed, players: r.players.length, repeat: already })) : [];
       await this.save();
       this.send(out);
-      return this.ok(me, "vote_recorded", { already, votes: g.votes.length, needed, players: r.players.length });
+      return this.ok(me, "vote_recorded", { already, alerted: alert, votes: g.votes.length, needed, players: r.players.length });
     }
     this.finish("cancelled", null, 0, Date.now());
     const out = this.overEvents(me);
     await this.save();
     this.send(out);
     return this.ok(me, "cancelled", { word: g.secret, votes: g.votes.length, needed, players: r.players.length });
+  }
+
+  /**
+   * "Keep playing": the player answers a cancel alert by clearing every pending cancel vote for this round, so a
+   * later vote cancel starts from zero. Everyone else is told. Quiet when no vote is pending.
+   */
+  async keepPlaying(token: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    const g = r.game;
+    if (r.status !== "active" || !g) return this.ok(me, "no_game");
+    if (!g.votes.length) return this.ok(me, "no_votes");
+    const cleared = clearVotes(g.votes);
+    g.votes = cleared.votes;
+    g.voteAlertAt = undefined;
+    const out = r.players.filter((p) => p.id !== me.id).map((p) =>
+      this.ev("vote_cleared", p, { by: me.name, cleared: cleared.cleared }));
+    await this.save();
+    this.send(out);
+    return this.ok(me, "votes_cleared", { cleared: cleared.cleared });
   }
 
   async leave(token: unknown): Promise<Reply> {

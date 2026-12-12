@@ -118,3 +118,5 @@ Env overrides: `NOTA_STATE`, `NOTA_RENDERS`, `NOTA_HOME`, `NOTA_IMAGE_FORMAT` (`
     (cd server && npm install && npm test && npm run typecheck)
     # end to end, against `wrangler dev` (needs ALLOW_HTTP_HOOKS="1" and TEST_KEY in server/.dev.vars):
     NOTA_TEST_KEY=... venv/bin/python tests/e2e_shared.py --server http://127.0.0.1:8787 --local
+
+Keep playing (2026-12-12.2): `keep playing` is a shared-room command (`shared.keep_playing`, POST `/rooms/CODE/keep`). It clears the round's pending cancel votes on the server; the other players get a `vote_cleared` event ("@x wants to keep playing. The cancel vote was cleared."). A repeat `vote cancel` re-alerts the players who haven't voted, at most once a minute. Statuses: `votes_cleared`, `no_votes`. An older server answers 404; the client stays quiet then.

@@ -10,6 +10,7 @@ import {
   PING_REUSE_BAD_MS, PING_REUSE_OK_MS, pingReusable, pingVerdict, wakeResult,
   RELEASE_MIN_REJECTIONS, RELEASE_MIN_SPAN_MS, RELEASE_STATUSES, OWNER_CALL_WRITE_MS,
   brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, migrateName, type Broken,
+  castVote, clearVotes, voteAlertDue, REVOTE_ALERT_MS,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -346,4 +347,30 @@ test("migrateName adds scores when the new name already has some, and ignores a 
 test("the handle name for a player always fits the name limit", () => {
   assert.equal(cleanName("@" + "a".repeat(15)), "@" + "a".repeat(15));
   assert.equal(uniqueName("@ben", ["@ben"]), "@ben 2");
+});
+
+test("a cancel vote counts once per player", () => {
+  const a = castVote([], "p1");
+  assert.deepEqual(a, { votes: ["p1"], already: false });
+  assert.deepEqual(castVote(a.votes, "p1"), { votes: ["p1"], already: true });
+  assert.deepEqual(castVote(a.votes, "p2"), { votes: ["p1", "p2"], already: false });
+});
+
+test("keep playing clears every pending cancel vote, so the next vote starts fresh", () => {
+  const voted = castVote([], "p1").votes;
+  const cleared = clearVotes(voted);
+  assert.deepEqual(cleared, { votes: [], cleared: 1 });
+  assert.deepEqual(clearVotes([]), { votes: [], cleared: 0 });
+  // two players: p1's old vote no longer counts, so p2's vote alone does not reach the majority
+  assert.ok(castVote(cleared.votes, "p2").votes.length < votesNeeded(2));
+  // without the clear the stale vote would have ended the round
+  assert.equal(castVote(voted, "p2").votes.length, votesNeeded(2));
+});
+
+test("vote alerts: always for a new vote, at most once a minute for a repeat", () => {
+  assert.equal(voteAlertDue(false, undefined, 1000), true);
+  assert.equal(voteAlertDue(false, 1000, 1001), true); // a different player's new vote
+  assert.equal(voteAlertDue(true, 1000, 1000 + REVOTE_ALERT_MS - 1), false);
+  assert.equal(voteAlertDue(true, 1000, 1000 + REVOTE_ALERT_MS), true);
+  assert.equal(voteAlertDue(true, undefined, 5), true); // cleared since: the first repeat alerts again
 });

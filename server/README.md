@@ -17,6 +17,7 @@ about 350 KB gzipped, the free limit is 3 MB) and checked with a substring searc
 | `/rooms/{code}/state` | `token` | `state` |
 | `/rooms/{code}/guess` | `token`, `word` | `probed`, `wrong_call` (turn passes), `won`, `repeat`, `rejected`, `not_your_turn`, `no_game` |
 | `/rooms/{code}/vote` | `token` | mid-round, 2+ players: `vote_recorded` or `cancelled` (more than half). Mid-round, 1 player, or the host in lobby/`over`: `room_closed` (others get a `room_closed` event). A non-host in lobby/`over`: same as `leave`. |
+| `/rooms/{code}/keep` | `token` | "Keep playing": mid-round, clears every pending cancel vote for the round (a later vote starts from zero) and sends a `vote_cleared` event to the other players: `votes_cleared` (`cleared`). `no_votes` when none is pending, `no_game` outside a round. Older clients never call it, so their votes stay until the round ends. |
 | `/rooms/{code}/leave` | `token` | `left` (room deleted when the last player leaves) |
 | `/rooms/{code}/webhook` | `token`, `webhook?`, `key?` | update or clear this player's alert target |
 | `/rooms/{code}/start` | `token`, `length?` | host only, 2 to 8 players; `length` (3 to 10) sets this and later rounds |
@@ -67,14 +68,14 @@ Webhook events (POST to the player's own URL, `Authorization: Bearer <key>` when
 `Idempotency-Key: <event id>`, not aborted for 2 minutes; turn alerts are sent in the background, an invite waits about 5 s for a 2xx):
 `{"context": "Nota shared game K7P3: your turn. ...", "nota_event": {"v": 1, "id", "type", "room", "round", "player", "at", ...}}`
 with `type` one of `your_turn` (+`deadline`, `skip_at`, `after_skip`), `one_minute_left`, `turn_skipped` (+`next`),
-`game_over` (+`status`, `winner`, `word`, `points`; a vote that ends the round sends it with `status` `cancelled` to every player but the one who cast the deciding vote), `vote_cancel` (+`by`, `votes`, `needed`, `players`; a vote that doesn't end the round yet, sent to each player who hasn't voted yet, not again for a repeat vote), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`), `room_closed` (+`closed_by`, `word?`),
+`game_over` (+`status`, `winner`, `word`, `points`; a vote that ends the round sends it with `status` `cancelled` to every player but the one who cast the deciding vote), `vote_cleared` (+`by`, `cleared`; sent to every other player when someone answers Keep playing), `vote_cancel` (+`by`, `votes`, `needed`, `players`, `repeat`; a vote that doesn't end the round yet, sent to each player who hasn't voted yet; a repeat vote by the same player alerts them again at most once a minute), `game_started`, `player_joined` (+`joined`), `player_left` (+`left`), `room_closed` (+`closed_by`, `word?`),
 `invited` (to a handle's webhook: `id`, `room`, `from`, `fromHandle?`, `length`, `handle`, `exp`; the Nota re-checks it with its key), and `ping` (setup check; every Nota ignores it).
 A player's own action never wakes their own Nota.
 
 ## Develop, test, deploy
 
     npm install
-    npm test                # unit tests of the game math (node --test)
+    npm test                # unit tests of the game math, plus room tests that run the real Room class (node --test)
     npm run typecheck
     npm run build           # dist/worker.js with the word lists inlined
     npx wrangler dev        # local server on :8787; put TEST_KEY="..." and ALLOW_HTTP_HOOKS="1" in .dev.vars
