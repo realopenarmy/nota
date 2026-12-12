@@ -1363,6 +1363,30 @@ def invite(chat: str, raw: list[str]) -> dict:
     if not handles:
         return _res("rejected", "That's this Nota's own handle. Invite a friend, like invite @ben.")
     proof = {"from_handle": mine["handle"], "owner_key": mine["owner_key"]} if mine else {}
+    # Don't invite someone who is already a player in this room (their Nota would only say so, or drop it).
+    here: list[str] = []
+    rec, st_body, alt = _act(chat, "state")
+    if st_body is None:
+        return alt
+    names = {clean_handle(str(p.get("name") or "")) for p in st_body["state"].get("players") or []}
+    rest = []
+    for h in handles:
+        c = clean_handle(h)
+        if c and c in names:
+            if f"@{c}" not in here:
+                here.append(f"@{c}")
+        else:
+            rest.append(h)
+    code = rec.get("room")
+    # In the lobby or between rounds, say how the game gets started (host) or who starts it (everyone else).
+    # Mid-round, just point at the board.
+    st_now = st_body["state"]
+    tail = _start_hint(st_now) if st_now.get("status") in ("lobby", "over") else "Type board to see it."
+    already = (f"{_join_names(here)} {'is' if len(here) == 1 else 'are'} already in {code} with you. "
+               f"{tail}") if here else ""
+    if here and not rest:
+        return _res("already_in_room", already, room=code)
+    handles = rest
     rec, body, alt = _act(chat, "invite", {"handles": handles, **proof}, retry=False)
     if body is None:
         return alt
@@ -1401,7 +1425,10 @@ def invite(chat: str, raw: list[str]) -> dict:
     if bad:
         parts.append(f"{_join_names(bad)} {'isn' if len(bad) == 1 else 'aren'}'t X handles.")
     fp = _fingerprint(body["state"]) if isinstance(body.get("state"), dict) else None
+    if already:
+        parts.insert(0, already)
     return _res("invited", " ".join(parts), room=code, sent=len(sent), queued=len(queued), rejected=len(rejected),
+                **({"already_in_room": here} if here else {}),
                 **({"fingerprint": fp} if fp else {}))
 
 

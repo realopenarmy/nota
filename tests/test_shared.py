@@ -468,6 +468,7 @@ def test_invite_outside_a_room_needs_a_room(fake):
 
 def test_invite_sent_and_not_set_up_messages(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(players=[{"name": "Ana", "color": "#FF573E", "turn": True}])})  # Ben is not in the room
     fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
                                     "results": [{"handle": "ben", "status": "sent"}, {"handle": "cy", "status": "not_set_up"}],
                                     "state": state(status="lobby", turn=None)})
@@ -480,6 +481,7 @@ def test_invite_sent_and_not_set_up_messages(fake):
 
 def test_invite_queued_and_busy_give_the_code(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(players=[{"name": "Ana", "color": "#FF573E", "turn": True}])})  # Ben is not in the room
     fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
                                     "results": [{"handle": "ben", "status": "queued"}, {"handle": "cy", "status": "busy"}],
                                     "state": state(status="lobby", turn=None)})
@@ -492,6 +494,7 @@ def test_invite_queued_and_busy_give_the_code(fake):
 
 def test_invite_during_a_round_and_rate_limit(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(players=[{"name": "Ana", "color": "#FF573E", "turn": True}])})  # Ben is not in the room
     fake.replies["invite"] = (200, {"ok": True, "status": "game_active", "state": state()})
     r = say("invite @ben")
     assert r["status"] == "rejected" and "code K7P3" in r["message"]
@@ -741,6 +744,7 @@ def test_invite_card_falls_back_to_the_room_name_without_a_verified_handle(fake)
 
 def test_invite_sends_this_notas_handle_as_proof(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(players=[{"name": "Ana", "color": "#FF573E", "turn": True}])})  # Ben is not in the room
     fake.replies["claim"] = claim_ok
     shared.set_handle("@alice_test")
     fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
@@ -849,6 +853,7 @@ def test_webhook_test_waits_for_the_answer(fake, monkeypatch, capsys):
 
 def test_invite_rejected_wake_says_alerts_look_broken(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(players=[{"name": "Ana", "color": "#FF573E", "turn": True}])})  # Ben is not in the room
     fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
                                     "results": [{"handle": "ben", "status": "queued", "wake": "rejected"},
                                                 {"handle": "cy", "status": "queued", "wake": "no_answer"}],
@@ -1481,3 +1486,97 @@ def test_start_is_a_command_never_a_guess(fake):
     assert r["status"] == "started"
     assert fake.calls[-1][0] == "/rooms/K7P3/start" and fake.calls[-1][1]["length"] == 5
     assert not any(p.endswith("/guess") for p, _ in fake.calls)
+
+
+
+# ---- 2026-12-12.2: the inviter is told when the friend is already in the room ----
+
+def room_with(fake, *names, status="lobby", host="Ana", you="Ana"):
+    players = [{"name": n, "color": "#FF573E", "turn": False} for n in names]
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
+        code="RM44", status=status, turn=None, players=players, host=host, you=you)})
+
+
+def sent_invites(fake):
+    return [c for c in fake.calls if c[0].endswith("/invite")]
+
+
+def test_inviting_someone_already_in_the_room_is_not_sent(fake):
+    join_room(fake)
+    room_with(fake, "@realopenarmy", "@theopendoorguy")
+    for text in ("invite @theopendoorguy", "Invite @theopendoorguy", "invite @TheOpenDoorGuy"):
+        r = say(text)
+        assert r["status"] == "already_in_room", (text, r)
+        assert r["message"] == "@theopendoorguy is already in K7P3 with you. " + shared.HOST_START
+    assert sent_invites(fake) == []
+
+
+def test_inviting_someone_not_in_the_room_still_sends(fake):
+    join_room(fake)
+    room_with(fake, "@realopenarmy", "@theopendoorguy")
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "someoneelse", "status": "sent"}],
+                                    "state": state(status="lobby", turn=None)})
+    r = say("invite @someoneelse")
+    assert r["status"] == "invited" and r["message"] == "Invite sent to @someoneelse."
+    assert len(sent_invites(fake)) == 1
+
+
+def test_mixed_invite_sends_only_to_those_not_in_the_room(fake):
+    join_room(fake)
+    room_with(fake, "@realopenarmy", "@theopendoorguy")
+    fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
+                                    "results": [{"handle": "cy", "status": "sent"}],
+                                    "state": state(status="lobby", turn=None)})
+    r = say("invite @theopendoorguy @cy")
+    assert r["status"] == "invited"
+    assert r["message"] == "@theopendoorguy is already in K7P3 with you. " + shared.HOST_START + " Invite sent to @cy."
+    assert sent_invites(fake)[0][1]["handles"] == ["@cy"]
+
+
+def test_several_already_in_the_room_are_named_together(fake):
+    join_room(fake)
+    room_with(fake, "@realopenarmy", "@theopendoorguy", "@cy")
+    r = say("invite @theopendoorguy @cy")
+    assert r["status"] == "already_in_room"
+    assert r["message"] == "@theopendoorguy and @cy are already in K7P3 with you. " + shared.HOST_START
+    assert sent_invites(fake) == []
+
+
+def test_player_named_without_the_at_still_matches(fake):
+    join_room(fake)
+    room_with(fake, "Ana", "Ben")
+    r = say("invite @BEN")
+    assert r["status"] == "already_in_room"
+    assert r["message"] == "@ben is already in K7P3 with you. " + shared.HOST_START
+
+
+def test_already_in_room_reply_for_the_host_between_rounds_adds_the_start_line(fake):
+    join_room(fake)
+    room_with(fake, "@realopenarmy", "@theopendoorguy", status="over", host="@realopenarmy", you="@realopenarmy")
+    r = say("invite @theopendoorguy")
+    assert r["status"] == "already_in_room"
+    assert r["message"] == ("@theopendoorguy is already in K7P3 with you. "
+                            "Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). "
+                            "Or just type your first word.")
+    assert sent_invites(fake) == []
+
+
+def test_already_in_room_reply_for_a_non_host_says_who_starts(fake):
+    join_room(fake)
+    for status in ("lobby", "over"):
+        room_with(fake, "@realopenarmy", "@theopendoorguy", status=status, host="@realopenarmy", you="@theopendoorguy")
+        r = say("invite @realopenarmy")
+        assert r["status"] == "already_in_room"
+        assert r["message"] == "@realopenarmy is already in K7P3 with you. Waiting for @realopenarmy to start the game."
+    assert sent_invites(fake) == []
+
+
+def test_already_in_room_reply_mid_round_points_at_the_board(fake):
+    join_room(fake)
+    for host, you in (("@realopenarmy", "@realopenarmy"), ("@realopenarmy", "@theopendoorguy")):
+        room_with(fake, "@realopenarmy", "@theopendoorguy", status="active", host=host, you=you)
+        r = say("invite @theopendoorguy" if you == host else "invite @realopenarmy")
+        assert r["status"] == "already_in_room"
+        assert r["message"].endswith("is already in K7P3 with you. Type board to see it.")
+    assert sent_invites(fake) == []

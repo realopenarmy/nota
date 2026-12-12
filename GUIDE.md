@@ -141,7 +141,7 @@ Invite a friend by their X handle, with no code to pass around. Anyone in the ro
 You: `invite @ben @cy`  
 Nota: Invite sent to @ben. @cy hasn't turned on invites by handle yet (their Nota may not have their X handle). Send them the code K7P3. If they have Nota, they can tell it their X handle.
 
-If a friend's Nota doesn't answer within a few seconds, the invite still waits for them: "Invite queued for @ben. They can type invites or join K7P3." If their Nota refused the wake, its turn alerts are broken and the card can't reach them: "@cy's Nota alerts look broken, so they didn't get the card. Send them the code K7P3 and ask them to type setup status."
+If the friend is already in your room, nothing is sent and Nota says "@ben is already in K7P3 with you." Then, in the lobby or between rounds, it adds how to start (the host gets "Type start to begin the game…", anyone else "Waiting for @host to start the game."); during a round it adds "Type board to see it." If a friend's Nota doesn't answer within a few seconds, the invite still waits for them: "Invite queued for @ben. They can type invites or join K7P3." If their Nota refused the wake, its turn alerts are broken and the card can't reach them: "@cy's Nota alerts look broken, so they didn't get the card. Send them the code K7P3 and ask them to type setup status."
 
 `join`
 

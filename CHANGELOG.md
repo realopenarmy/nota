@@ -10,6 +10,7 @@ Nota now says clearly whose move it is and what to do when a shared game is wait
 - **Other players:** they read "Waiting for @host to start the game." (the host's real name or @handle) instead of "Waiting for … to play the first word." This includes the alert a non-host gets when someone joins, the lobby board, the reply to `join`, and the reply when they type a word before the host starts. The client uses this wording even if the server still sends the older sentence.
 - **Unchanged:** while the host is alone, Nota still says "Play your first word once a friend joins." The leading "@x joined CODE. CODE · N players (…)" part of the join alert is unchanged.
 - **Server:** the server's own "waiting for host" reply now uses the new wording too.
+- **Inviting someone who is already in your room.** If you invite a friend who is already a player in your current room, Nota no longer sends the invite. It replies "@theopendoorguy is already in RM44 with you." (status `already_in_room`), followed in the lobby or between rounds by the start line for the host ("Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word.") or "Waiting for @host to start the game." for anyone else, and by "Type board to see it." during a round. Handles match the usual way: any case, with or without the @. If you invite several friends and only some are already in the room, those are named and the others are still invited. The check on the receiving side stays, for invites that cross in flight. Client only.
 
 ## 2026-12-11.5
 
