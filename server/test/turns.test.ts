@@ -72,11 +72,11 @@ test("a winning call ends the round and does not pass the turn; points don't dep
   const a = await newRoom();
   const w1 = await a.room.guess(a.tokens.ana, "planet");
   assert.equal(w1.body.status, "won");
-  assert.equal(w1.body.points, 28); // 3 per letter + 10
+  assert.equal(w1.body.points, 1); // 1 point per win
   const b = await newRoom();
   await b.room.guess(b.tokens.ana, "ant");
   await b.room.guess(b.tokens.ben, "planer");
   const w2 = await b.room.guess(b.tokens.ana, "planet");
   assert.equal(w2.body.status, "won");
-  assert.equal(w2.body.points, 28);
+  assert.equal(w2.body.points, 1);
 });

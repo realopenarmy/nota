@@ -390,7 +390,9 @@ def test_event_game_over_uses_server_result(fake):
             "players": 2, "round": 1, "endedAt": 1}
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, last=last)})
     r = shared.event("main", ev("game_over", word="FAKE", winner="Mallory"))
-    assert "Ben called it: PLANT! +25" in r["message"] and "Mallory" not in r["message"]
+    assert "Ben called it: PLANT! +1 pt. 7 guesses." in r["message"]
+    assert "Mallory" not in r["message"]
+    assert r["renders"][0]["points"] == 1  # old stored 25 is shown as 1
     assert shared.HOST_START in r["message"]
     assert "Friends can join K7P3 or invite @name." in r["message"]
     assert r["renders"][0]["kind"] == "winner"
@@ -1728,3 +1730,16 @@ def test_a_late_turn_alert_says_the_board_has_moved_on(fake):
     assert late["status"] == "catch_up"
     assert late["message"].startswith("The board has moved on. ")
     assert "GAME" in late["message"]
+
+
+def test_shared_scores_show_points_equal_to_wins_even_from_an_older_server(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(scores=[
+        {"player": "Ana", "points": 28, "wins": 1}, {"player": "Ben", "points": 50, "wins": 2}, {"player": "Cy", "points": 0, "wins": 0}])})
+    r = shared.scores("main")
+    assert r["message"] == "Scores, room K7P3\n1. Ben  2 pts \u00b7 2 wins\n2. Ana  1 pt \u00b7 1 win\n3. Cy  0 pts \u00b7 0 wins"
+
+
+def test_rules_and_help_say_one_point_per_win(fake):
+    assert "1 point" in game.RULES_TEXT and "per letter" not in game.RULES_TEXT
+    assert "1 point" in shared.SHARED_RULES and "per letter" not in shared.SHARED_RULES

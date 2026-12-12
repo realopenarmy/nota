@@ -23,9 +23,9 @@ test("clue matches the Python engine (A multiset, B same slot)", () => {
   assert.deepEqual(clue("STEEP", "EEE"), [2, 1]);
 });
 
-test("winner scores 3 per letter + 10", () => {
-  assert.equal(winPoints("PLANT"), 25);
-  assert.equal(winPoints("CAT"), 19);
+test("winner scores 1 point per win, any length", () => {
+  assert.equal(winPoints("PLANT"), 1);
+  assert.equal(winPoints("CAT"), 1);
 });
 
 test("room codes use only unambiguous characters", () => {

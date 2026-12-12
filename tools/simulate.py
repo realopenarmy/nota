@@ -41,7 +41,7 @@ def main():
                                 ("@sam", "planer"), ("@mina", "plan")], 1):
         say("sim", p, t, i * 20)
     win = say("sim", "@alex", "planet", 400)
-    assert win["status"] == "won" and win["points"] == 28
+    assert win["status"] == "won" and win["points"] == 1
     # 2. cancel vote with one player gone quiet
     say("vote", "@mina", "new game", 0)
     for i, (p, t) in enumerate([("@mina", "tea"), ("@alex", "rag"), ("@sam", "den"),

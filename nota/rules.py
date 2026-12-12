@@ -21,8 +21,8 @@ def clue(secret: str, guess: str) -> tuple[int, int]:
 
 
 def call_points(secret: str, guess: str) -> int:
-    a, b = clue(secret, guess)
-    return a + 2 * b + WHOLE_WORD_BONUS if guess.upper() == secret.upper() else 0
+    """1 point per win (2026-12-12.2); 0 for anything but the secret. Length no longer matters."""
+    return 1 if guess.upper() == secret.upper() else 0
 
 
 @lru_cache(maxsize=1)

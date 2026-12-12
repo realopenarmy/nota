@@ -169,7 +169,7 @@ export class Room extends DurableObject<Env> {
       players: r.players.map((p) => ({
         name: p.name, color: p.color, host: p.id === r.host, you: me ? p.id === me.id : false,
         turn: g ? g.turn === p.id : false, webhook: me && p.id === me.id ? !!p.hook : undefined,
-        points: r.scores[p.name]?.points ?? 0, wins: r.scores[p.name]?.wins ?? 0,
+        points: r.scores[p.name]?.wins ?? 0, wins: r.scores[p.name]?.wins ?? 0,
       })),
       length: rowsFrom ? rowsFrom.secret.length : r.wordLength,
       rows: (rowsFrom?.rows ?? []).map((x) => ({ ...x, color: colors.get(x.player) ?? "#8a7050" })),
@@ -178,9 +178,9 @@ export class Room extends DurableObject<Env> {
         started: g.turnStart, deadline: g.deadline, skip_at: g.skipAt, nudged: g.nudged,
       } : null,
       votes: g ? { count: g.votes.length, needed: votesNeeded(r.players.length), voters: g.votes.map((v) => this.name(v)) } : null,
-      last: r.last,
-      scores: Object.entries(r.scores).map(([player, v]) => ({ player, ...v }))
-        .sort((a, b) => b.points - a.points || b.wins - a.wins || a.player.localeCompare(b.player)),
+      last: r.last ? { ...r.last, points: r.last.status === "won" ? 1 : r.last.points } : r.last,
+      scores: Object.entries(r.scores).map(([player, v]) => ({ player, points: v.wins, wins: v.wins }))
+        .sort((a, b) => b.wins - a.wins || a.player.localeCompare(b.player)),
       limits: { turn_s: r.cfg.turnMs / 1000, grace_s: r.cfg.graceMs / 1000, idle_s: r.cfg.idleMs / 1000, max_players: MAX_PLAYERS },
       now: Date.now(),
     };
@@ -331,7 +331,7 @@ export class Room extends DurableObject<Env> {
   private overEvents(except: Player | null): Outgoing[] {
     const l = this.room!.last!;
     return this.others(except).map((p) => this.ev("game_over", p, {
-      status: l.status, winner: l.winner, word: l.word, points: l.points, guesses: l.guesses,
+      status: l.status, winner: l.winner, word: l.word, points: l.status === "won" ? 1 : l.points, guesses: l.guesses,
     }));
   }
 

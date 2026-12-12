@@ -26,8 +26,8 @@ def test_clue(secret, guess, expected):
 
 
 def test_call_points():
-    assert rules.call_points("PLANET", "PLANET") == 6 * 3 + 10
-    assert rules.call_points("CAT", "CAT") == 19
+    assert rules.call_points("PLANET", "PLANET") == 1  # 1 point per win, any length
+    assert rules.call_points("CAT", "CAT") == 1
     assert rules.call_points("PLANET", "PLANER") == 0
 
 

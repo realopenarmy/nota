@@ -68,8 +68,8 @@ Extra fields: `a`, `b` (clue), `length`, `word` + `winner` + `points` (on `won`)
 
 - Clue: A = multiset intersection of letters; B = same letter, same slot from the left.
 - Guess: any word in `data/words_valid.txt`, 1..length letters. A repeat of an already-tried word returns its clue without a new row. A full-length word is a call.
-- Solo: calls are free and unlimited, wrong ones just show their clue; no cap on guesses. Shared rooms: one guess per turn. Every accepted guess that doesn't win, a clue or a call, passes the turn (rejected words and repeats don't). Points never depend on how many guesses were made.
-- Score (winner only): A + 2·B + 10 = 3·length + 10. The leaderboard keeps points and wins per player per chat.
+- Solo: calls are free and unlimited, wrong ones just show their clue; no cap on guesses. Shared rooms: one guess per turn. Every accepted guess that doesn't win, a clue or a call, passes the turn (rejected words and repeats don't). Points never depend on how many guesses were made or on the word's length.
+- Score (winner only): 1 point per win, whatever the length (was 3 per letter + 10). The leaderboard ranks by wins and shows points = wins, so scores saved under the old rule don't linger.
 - Vote: only players who guessed in this game may vote. Active = guessed or voted within 600 s. Passes when valid votes > half of active players; votes of players gone inactive drop off. On pass: reveal, close with no winner, start a new game.
 
 ## Shared games

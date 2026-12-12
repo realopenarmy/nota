@@ -810,7 +810,7 @@ def _over_renders(st: dict) -> list[dict]:
     if last.get("status") == "won":
         color = next((p["color"] for p in st["players"] if p["name"] == last["winner"]), "#FF573E")
         return [{"kind": "winner", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
-                 "player": last["winner"], "color": color, "points": last["points"], "probes": last["guesses"],
+                 "player": last["winner"], "color": color, "points": 1, "probes": last["guesses"],
                  "players": last["players"], "hint": _start_hint(st).rstrip(".")}]
     if last.get("status") == "cancelled":
         return [{"kind": "cancelled", "game": f"{st['code']}-r{last['round']}", "word": last["word"],
@@ -834,8 +834,7 @@ def _over_text(st: dict) -> str:
     last = st.get("last") or {}
     w, nxt = last.get("word"), _next_round_line(st)
     if last.get("status") == "won":
-        n = len(w)
-        return (f"{last['winner']} called it: {w}! +{last['points']} pts ({n}\u00d73 + {WIN_BONUS}). "
+        return (f"{last['winner']} called it: {w}! +1 pt. "
                 f"{_plural(last['guesses'], 'guess', 'guesses')}.{nxt}")
     if last.get("status") == "cancelled":
         return f"Vote passed ({last['votes']} of {last['players']}). The word was {w}.{nxt}"
@@ -1311,7 +1310,9 @@ def scores(chat: str) -> dict:
     rows = body["state"]["scores"]
     if not rows:
         return _res("scores", f"No scores in {body['state']['code']} yet.")
-    lines = [f"{i}. {r['player']}  {r['points']} pts \u00b7 {_plural(r['wins'], 'win')}" for i, r in enumerate(rows, 1)]
+    # 1 point per win: points = wins, ranked by wins (also covers an older server's inflated points)
+    rows = sorted(rows, key=lambda r: (-r["wins"], str(r["player"]).lower()))
+    lines = [f"{i}. {r['player']}  {r['wins']} {'pt' if r['wins'] == 1 else 'pts'} \u00b7 {_plural(r['wins'], 'win')}" for i, r in enumerate(rows, 1)]
     return _res("scores", f"Scores, room {body['state']['code']}\n" + "\n".join(lines))
 
 
@@ -1713,6 +1714,6 @@ def event(chat: str, raw: str) -> dict:
 
 SHARED_RULES = """Shared games
 new shared game (or new shared game 5, 3–10 letters) opens a room. Invite with invite @handle, or they type join CODE (2–8 players). Invited? Type join (or invites).
-Once a friend has joined, the host plays a word to start the round (it counts as their first guess). Or the host types start (or start 5). Turns are 5 minutes each; type fast in the lobby, or start 5 fast, for 2-minute turns. Then a 1-min warning, then the turn passes. On your turn you get one guess, then the turn passes: any word up to the board's length is a clue A–B; a full-length word is your call. A word that isn't in my list, is too long, or was already tried is rejected and doesn't use your turn. First right call wins (3 per letter + 10).
+Once a friend has joined, the host plays a word to start the round (it counts as their first guess). Or the host types start (or start 5). Turns are 5 minutes each; type fast in the lobby, or start 5 fast, for 2-minute turns. Then a 1-min warning, then the turn passes. On your turn you get one guess, then the turn passes: any word up to the board's length is a clue A–B; a full-length word is your call. A word that isn't in my list, is too long, or was already tried is rejected and doesn't use your turn. First right call wins 1 point.
 vote cancel (or cancel): in the lobby the host closes the room; anyone else leaves. Mid-round, more than half of the players ends the round (one player closes the room). Then the host plays a word, or types start, for the next round.
 Also: board, scores, leave, guide, help."""

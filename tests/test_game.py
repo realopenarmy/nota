@@ -75,14 +75,27 @@ def test_win_scoring_and_leaderboard():
     st = started()
     game.guess(st, "@mina", "stone", T0)
     r = game.guess(st, "@alex", "PLANET", T0 + 1)
-    assert r["status"] == "won" and r["points"] == 28 and r["word"] == "PLANET"
-    assert st["leaderboard"]["@alex"] == {"points": 28, "wins": 1}
+    assert r["status"] == "won" and r["points"] == 1 and r["word"] == "PLANET"
+    assert r["message"].startswith("@alex called it: PLANET! +1 pt. ")
+    assert st["leaderboard"]["@alex"] == {"points": 1, "wins": 1}
     game.new_game(st, "@alex", T0 + 2, secret="CAT")
     game.guess(st, "@alex", "cat", T0 + 3)
-    assert st["leaderboard"]["@alex"] == {"points": 47, "wins": 2}
+    assert st["leaderboard"]["@alex"] == {"points": 2, "wins": 2}
     s = game.scores(st)
-    assert s["leaderboard"][0]["player"] == "@alex" and "47 pts" in s["message"]
+    assert s["leaderboard"][0]["player"] == "@alex" and "2 pts \u00b7 2 wins" in s["message"]
     assert game.guess(st, "@alex", "dog", T0 + 4)["status"] == "no_game"
+
+
+def test_old_saved_scores_rank_by_wins_and_show_points_equal_to_wins():
+    st = started()
+    # saved before 2026-12-12.2: points were 3 per letter + 10
+    st["leaderboard"] = {"@ana": {"points": 28, "wins": 1}, "@ben": {"points": 47, "wins": 2}, "@cy": {"points": 19, "wins": 1}}
+    s = game.scores(st)
+    assert s["message"] == "Scores\n1. @ben  2 pts \u00b7 2 wins\n2. @ana  1 pt \u00b7 1 win\n3. @cy  1 pt \u00b7 1 win"
+    assert s["leaderboard"][0] == {"player": "@ben", "points": 2, "wins": 2}
+    assert st["leaderboard"]["@ana"]["points"] == 28  # the saved file itself is left as it was
+
+
 
 
 def test_full_length_probe_of_secret_wins():

@@ -297,7 +297,7 @@ def main() -> int:
         r = ben.event(nudge[0]["body"] | {"nota_event": nudge[0]["body"]["nota_event"] | {"id": "replayed-1"}})
         check("stale one_minute_left (no longer his turn) is not a 1-min warning", r["status"] in ("ignored", "catch_up") and "1 min left" not in r["message"], str(r))
     r = cy.say("plant")
-    check("Cy calls PLANT -> wins", r["status"] == "won" and "+25" in r["message"] and r["images"], str(r))
+    check("Cy calls PLANT -> wins", r["status"] == "won" and "+1 pt" in r["message"] and r["images"], str(r))
     go = hooks.wait("Ana", "game_over")
     check("others get game_over", bool(go) and go[0]["winner"] == "Cy" and go[0]["word"] == "PLANT", str(go))
     check("winner gets no game_over wake for own win", not hooks.events("Cy") or not [e for e in hooks.events("Cy") if e["type"] == "game_over"], "")
@@ -305,7 +305,7 @@ def main() -> int:
         r = ana.event(go[0]["body"])
         check("nota event game_over -> winner card", r["status"] == "game_over" and "Cy called it" in r["message"] and r["images"], str(r))
     r = ana.say("scores")
-    check("room scores", r["status"] == "scores" and "Cy  25 pts" in r["message"], str(r))
+    check("room scores", r["status"] == "scores" and "Cy  1 pt" in r["message"], str(r))
     r = ana.say("board")
     check("board after the round shows the word", "PLANT" in r["message"], str(r))
 

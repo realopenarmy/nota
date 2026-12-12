@@ -166,7 +166,7 @@ def _win(state, g, player, word, now) -> dict:
     lb["wins"] += 1
     _archive(state, g)
     players = len(participants(g))
-    msg = (f"{player} called it: {word}! +{points} pts ({n}\u00d73 + 10). "
+    msg = (f"{player} called it: {word}! +{points} {'pt' if points == 1 else 'pts'}. "
            f"{guesses} guess{'es' if guesses != 1 else ''}. Type new game to play again.")
     spec = {"kind": "winner", "game": g["id"], "word": word, "player": player,
             "color": state["colors"][player], "points": points, "probes": guesses, "players": players}
@@ -228,15 +228,17 @@ def scores(state: dict) -> dict:
     if not lb:
         return {"status": "scores", "message": "No scores yet. Win a game to get on the board.",
                 "leaderboard": [], "renders": []}
-    rows = sorted(lb.items(), key=lambda kv: (-kv[1]["points"], -kv[1]["wins"], kv[0].lower()))
-    lines = [f"{i}. {p}  {v['points']} pts \u00b7 {v['wins']} win{'s' if v['wins'] != 1 else ''}"
+    # 1 point per win: rank by wins and show points = wins, so points saved under the old
+    # 3-per-letter + 10 scoring don't linger. Old state files load unchanged.
+    rows = sorted(lb.items(), key=lambda kv: (-kv[1]["wins"], kv[0].lower()))
+    lines = [f"{i}. {p}  {v['wins']} {'pt' if v['wins'] == 1 else 'pts'} \u00b7 {v['wins']} win{'s' if v['wins'] != 1 else ''}"
              for i, (p, v) in enumerate(rows, 1)]
     return {"status": "scores", "message": "Scores\n" + "\n".join(lines),
-            "leaderboard": [{"player": p, **v} for p, v in rows], "renders": []}
+            "leaderboard": [{"player": p, "points": v["wins"], "wins": v["wins"]} for p, v in rows], "renders": []}
 
 
 RULES_TEXT = """Nota rules
-new game (or new game 5, 3–10 letters) starts a game. Type any real word for a clue A\u2013B (A = letters in common, B = in the same slot). A full-length word is a call; first right call wins (3 per letter + 10).
+new game (or new game 5, 3–10 letters) starts a game. Type any real word for a clue A\u2013B (A = letters in common, B = in the same slot). A full-length word is a call; first right call wins 1 point.
 vote cancel ends the word if more than half of the active players (last 10 min) vote. Type new game to play again.
 Also: board, scores, guide, help."""
 

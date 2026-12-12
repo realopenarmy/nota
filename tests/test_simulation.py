@@ -13,7 +13,7 @@ def test_simulation_end_to_end(tmp_path):
     env = dict(os.environ, NOTA_SAMPLES=str(tmp_path / "samples"), NOTA_STATE=str(tmp_path / "state"), NOTA_IMAGE_FORMAT="jpg")
     out = subprocess.run([sys.executable, str(ROOT / "tools" / "simulate.py")], env=env, capture_output=True,
                          text=True, check=True).stdout
-    assert "@alex called it: PLANET! +28 pts (6×3 + 10). 7 guesses." in out
+    assert "@alex called it: PLANET! +1 pt. 7 guesses." in out
     assert "Vote passed (2 of 2). The word was GARDEN." in out
     assert "Only players in this game can vote" in out
     assert "XQZT isn't in my word list." in out and "PLANETS is too long" in out

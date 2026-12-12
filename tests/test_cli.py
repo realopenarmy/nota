@@ -58,7 +58,7 @@ def test_bare_word_is_a_guess_and_full_length_is_a_call():
     r = say("w", "@a", "planer", 3)
     assert r["status"] == "wrong_call" and (r["a"], r["b"]) == (5, 5)
     r = say("w", "@b", "planet!", 4)
-    assert r["status"] == "won" and r["points"] == 28 and r["winner"] == "@b"
+    assert r["status"] == "won" and r["points"] == 1 and r["winner"] == "@b"
 
 
 def test_old_probe_and_call_prefixes_still_work():

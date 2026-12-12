@@ -30,9 +30,9 @@ export function clue(secret: string, guess: string): [number, number] {
   return [a, b];
 }
 
-/** Winner's points: 3 per letter + 10 (A = B = length on the right word). */
-export function winPoints(secret: string): number {
-  return 3 * secret.length + WHOLE_WORD_BONUS;
+/** Winner's points: 1 per win (2026-12-12.2), whatever the length. */
+export function winPoints(_secret: string): number {
+  return 1;
 }
 
 export function normalizeWord(raw: unknown): string {
