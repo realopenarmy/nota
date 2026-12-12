@@ -4,7 +4,7 @@ import { Room, type Env, type Reply } from "./room";
 
 export { Room };
 
-const VERSION = "2026-12-11.2";
+const VERSION = "2026-12-11.4";
 const MAX_BODY = 4096;
 
 function json(body: unknown, status = 200): Response {
@@ -124,6 +124,7 @@ export default {
       case "vote": return reply(await stub.vote(body.token));
       case "leave": return reply(await stub.leave(body.token));
       case "webhook": return reply(await stub.setHook(body.token, body.webhook, body.key));
+      case "rename": return reply(await stub.rename(body.token, body.handle, body.owner_key));
       case "invite": return reply(await stub.invite(body.token, body.handles, body.from_handle, body.owner_key));
       case "ping":
         if (!test && (await limited(env, req, "ping"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);

@@ -911,6 +911,39 @@ def _gone(rec: dict, payload: dict) -> dict:
     return _res("room_closed", f"Room {code} is closed (idle 24h, or you were removed). {CLOSED_HINT}")
 
 
+RENAME_RETRY_S = 600
+
+
+def room_name(player: str) -> str:
+    """The name this Nota uses in a room: @handle when it holds a claimed X handle, else the chat's own label."""
+    h = load_handle()
+    return f"@{h['handle']}" if h else player
+
+
+def _sync_name(rec: dict) -> None:
+    """A claimed handle shows as @handle everywhere in a room. If this Nota joined before it held one (or before
+    2026-12-11.4), ask the server once to rename it, proving the handle with the owner key. On failure (an older
+    server, no network) try again at most every 10 minutes. Called with the membership record locked."""
+    d = load_handle()
+    if not d or not rec.get("room") or not rec.get("token"):
+        return
+    if rec.get("name_handle") == d["handle"]:
+        return
+    if time.time() - float(rec.get("rename_tried_at") or 0) < RENAME_RETRY_S:
+        return
+    rec["rename_tried_at"] = time.time()
+    try:
+        code, body = call(f"/rooms/{rec['room']}/rename",
+                          {"token": rec["token"], "handle": d["handle"], "owner_key": d["owner_key"]},
+                          retry=False, server=rec.get("server"))
+    except ServerError:
+        return
+    if code < 400 and isinstance(body, dict) and body.get("status") == "renamed":
+        rec["name"] = (body.get("state") or {}).get("you") or f"@{d['handle']}"
+        rec["name_handle"] = d["handle"]
+        rec.pop("rename_tried_at", None)
+
+
 def create(chat: str, player: str, length: int | str | None = None) -> dict:
     from . import rules
     n, err = rules.requested_length(length)
@@ -920,7 +953,7 @@ def create(chat: str, player: str, length: int | str | None = None) -> dict:
         if rec.get("room"):
             return _res("in_room", f"You're already in {rec['room']}. Type leave first to start another.")
         th, tb = _test_fields()
-        payload = {"name": player, **_hook_fields(), **tb}
+        payload = {"name": room_name(player), **_hook_fields(), **tb}
         if n is not None:
             payload["length"] = n
         code, body = call("/rooms", payload, retry=False, extra_headers=th)
@@ -929,6 +962,8 @@ def create(chat: str, player: str, length: int | str | None = None) -> dict:
         st = body["state"]
         rec.update(room=body["code"], token=body["token"], name=st["you"], server=server_url(), seen=[],
                    joined_at=time.time(), chat=chat, shown=_fingerprint(st))
+        if load_handle():
+            rec["name_handle"] = load_handle()["handle"]
     from .game import HELP_HINT
     alert = "" if load_webhook() else " Turn alerts are off — type board to check."
     length_note = f" {n} letters." if n else ""
@@ -945,7 +980,7 @@ def join(chat: str, player: str, code_raw: str) -> dict:
     with membership(chat) as rec:
         if rec.get("room"):
             return _res("in_room", f"You're already in {rec['room']}. Type leave first.")
-        code, body = call(f"/rooms/{code_raw}/join", {"name": player, **_hook_fields()}, retry=False,
+        code, body = call(f"/rooms/{code_raw}/join", {"name": room_name(player), **_hook_fields()}, retry=False,
                           extra_headers=_test_fields()[0])
         if code >= 400:
             if body.get("status") in ("no_room", "bad_code"):
@@ -955,6 +990,8 @@ def join(chat: str, player: str, code_raw: str) -> dict:
         st = body["state"]
         rec.update(room=body["code"], token=body["token"], name=st["you"], server=server_url(), seen=[],
                    joined_at=time.time(), chat=chat, shown=_fingerprint(st))
+        if load_handle():
+            rec["name_handle"] = load_handle()["handle"]
     renamed = f" You're {st['you']} in this room." if st["you"] != player else ""
     if st["status"] == "active":
         msg = f"Joined {st['code']}.{renamed} {_turn_line(st)}"
@@ -969,6 +1006,8 @@ def _act(chat: str, path: str, extra: dict | None = None, retry: bool = True) ->
     with membership(chat) as rec:
         if not rec.get("room"):
             return {}, None, _res("ignored", "")
+        if path != "leave":
+            _sync_name(rec)
         code, body = call(f"/rooms/{rec['room']}/{path}", {"token": rec["token"], **(extra or {})},
                           retry=retry, server=rec.get("server"))
         if body.get("status") in GONE:
@@ -1122,7 +1161,12 @@ def vote(chat: str) -> dict:
     st = body["state"]
     if s == "vote_recorded":
         lead = f"{st['you']} already voted" if body.get("already") else f"{st['you']} votes to cancel"
-        return _res("vote_recorded", f"{lead}: {body['votes']} of {body['needed']} needed ({_plural(body['players'], 'player')}).")
+        n = body["players"]
+        if n <= 2:
+            way = "Waiting on the other player, or type leave to quit now (in a 2-player game that ends it)."
+        else:
+            way = "Waiting on the others, or type leave to quit now (only you drop out; the game goes on while 2 or more are left)."
+        return _res("vote_recorded", f"{lead}: {body['votes']} of {body['needed']} needed ({_plural(n, 'player')}). {way}")
     if s == "cancelled":
         return _state_res("cancelled", st, _over_text(st))
     if s == "no_game":
@@ -1270,6 +1314,11 @@ def invite_buttons(room: str) -> list[dict]:
     return [{"label": "Join game", "value": f"join {room}"}, {"label": "Not now", "value": "not now"}]
 
 
+def vote_buttons() -> list[dict]:
+    """The question widget under a vote-to-cancel alert. "Keep playing" is not a command: Nota stays quiet."""
+    return [{"label": "Cancel the game", "value": "vote cancel"}, {"label": "Keep playing", "value": "keep playing"}]
+
+
 def not_now(chat: str) -> dict:
     """'not now' (the second invite button): the invite stays pending. Quiet when no invite is waiting."""
     try:
@@ -1347,7 +1396,7 @@ def _invite_event(chat: str, ev: dict) -> dict:
 # ---------- webhook events ----------
 
 EVENT_TYPES = {"your_turn", "one_minute_left", "turn_skipped", "game_over", "game_started", "player_joined",
-               "player_left", "invited", "room_closed"}
+               "player_left", "invited", "room_closed", "vote_cancel"}
 
 
 def _is_ping(raw: str) -> bool:
@@ -1451,6 +1500,16 @@ def event(chat: str, raw: str) -> dict:
         if st["status"] != "over":
             return _res("ignored", "", stale=True)
         return _state_res("game_over", st, _over_text(st))
+    if t == "vote_cancel":
+        votes = st.get("votes") or {}
+        voters = list(votes.get("voters") or [])
+        if not active or st["you"] in voters or not voters:
+            return _res("ignored", "", stale=True)  # the round ended, or I already voted
+        others = [v for v in voters if v != st["you"]]
+        by = others[-1] if others else "A player"
+        msg = (f"{by} wants to cancel the game ({votes['count']} of {votes['needed']} votes). "
+               "Type vote cancel to agree, or keep playing.")
+        return _state_res("vote_cancel", st, msg) | {"question": "Cancel the game?", "buttons": vote_buttons()}
     if t == "game_started":
         if not active:
             return _res("ignored", "", stale=True)

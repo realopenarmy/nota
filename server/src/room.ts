@@ -9,7 +9,7 @@ import {
   INVITE_TTL_MS, INVITE_WEBHOOK_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
   NORMAL_TURN_MS, FAST_TURN_MS, GRACE_MS,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
-  normalizeHandle, validOwnerKey, webhookLogLine, webhookOk, type Invite,
+  normalizeHandle, validOwnerKey, migrateName, webhookLogLine, webhookOk, type Invite,
   PING_WAIT_MS, PINGS_PER_HOUR, pingReusable, pingVerdict, wakeResult,
   type HookOutcome, type HookStatus, type PingRec, type WakeResult,
   brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, type Broken,
@@ -204,6 +204,7 @@ export class Room extends DurableObject<Env> {
     one_minute_left: "1 minute left on your turn",
     turn_skipped: "Your turn was skipped",
     game_over: "The game is over",
+    vote_cancel: "A player wants to cancel the game",
     game_started: "The game has started",
     player_joined: "A player joined",
     player_left: "A player left",
@@ -386,6 +387,29 @@ export class Room extends DurableObject<Env> {
     if ("http" in me) return me;
     await this.save();
     return this.ok(me, "state");
+  }
+
+  /**
+   * Show a player as @handle: their Nota proves it holds that handle (owner key), then the player's name becomes
+   * "@handle" (made unique if someone else already has it) and their rows, score and last win follow the new name.
+   * Used when a handle is claimed after the player joined, or for rooms made before the client sent @handle.
+   */
+  async rename(token: unknown, handle: unknown, ownerKey: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const fh = normalizeHandle(handle);
+    const owns = fh && validOwnerKey(ownerKey)
+      ? await (this.env.ROOMS.getByName("@" + fh) as unknown as Room).handleOwns(ownerKey)
+      : false;
+    if (!fh || !owns) return err(403, "not_owner", "This Nota doesn't hold that handle.");
+    const r = this.room!;
+    const name = uniqueName("@" + fh, r.players.filter((p) => p.id !== me.id).map((p) => p.name));
+    if (me.name !== name) {
+      migrateName(r, me.name, name);
+      me.name = name;
+      await this.save();
+    }
+    return this.ok(me, "renamed");
   }
 
   async setHook(token: unknown, hookUrl: unknown, key: unknown): Promise<Reply> {
@@ -574,7 +598,11 @@ export class Room extends DurableObject<Env> {
     if (!already) g.votes.push(me.id);
     const needed = votesNeeded(r.players.length);
     if (g.votes.length < needed) {
+      // Tell the players who haven't voted yet (their own Nota's alert), once per new vote.
+      const out = already ? [] : r.players.filter((p) => !g.votes.includes(p.id)).map((p) =>
+        this.ev("vote_cancel", p, { by: me.name, votes: g.votes.length, needed, players: r.players.length }));
       await this.save();
+      this.send(out);
       return this.ok(me, "vote_recorded", { already, votes: g.votes.length, needed, players: r.players.length });
     }
     this.finish("cancelled", null, 0, Date.now());

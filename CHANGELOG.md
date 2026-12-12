@@ -2,6 +2,16 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-11.4
+
+Players with a claimed X handle now show as @handle in shared games, and a vote to cancel now alerts the other players.
+
+- **Why a player showed as "host".** The room takes the name the client sends, and the client sent the chat's own label for the owner ("host"), not the claimed handle. The invite card was right because it carries the verified handle separately. Now a Nota with a claimed handle creates and joins rooms as @handle. Without a handle the chat's label is still used.
+- **Handle claimed later.** A Nota that joined before it held a handle (and any room made before this version) asks the server once, on its next room action, to rename it: the server checks the owner key against the handle, renames the player (made unique if needed) and moves the player's rows, score and last win over. Retried at most every 10 minutes if it fails.
+- **Votes to cancel now reach the other players.** The server used to send nothing when a vote didn't end the round yet, and the client's event filter didn't know a vote event, so a lone vote in a two-player room just sat there. Now each player who hasn't voted gets a `vote_cancel` alert ("@x wants to cancel the game (1 of 2 votes). Type vote cancel to agree, or keep playing.") with a board and "Cancel the game" / "Keep playing" buttons. A vote that ends the round already sent `game_over` (cancelled) to everyone else, and still does.
+- **The voter's own reply says how to get out.** After a vote that doesn't end the round: "Ana votes to cancel: 1 of 2 needed (2 players). Waiting on the other player, or type leave to quit now (in a 2-player game that ends it)." With 3 or more players it says only you drop out and the game goes on while 2 or more are left. Leaving always works, so nobody is stuck if the others won't vote.
+- **Server 2026-12-11.4.** Needs a deploy of `nota-server`: new `/rooms/{code}/rename` route and `vote_cancel` event. Older clients ignore the new event; older servers answer 404 to the rename and the client tries again later.
+
 ## 2026-12-11.3
 
 Nota now asks for your X handle as its own step, so friends can invite you.

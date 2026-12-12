@@ -1069,3 +1069,157 @@ def test_invite_reply_for_two_unset_handles(fake):
     r = say("invite @cy @dee")
     assert r["message"].startswith("@cy and @dee haven't turned on invites by handle yet (their Notas may not have "
                                    "their X handles). Send them the code K7P3.")
+
+
+# ---------- 2026-12-11.4: a claimed handle is the player's name; vote-to-cancel alerts ----------
+
+def test_room_name_is_the_handle_when_one_is_claimed(fake):
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
+                                    "state": state(status="lobby", turn=None, length=None, you="host")})
+    say("new shared game", player="host")
+    assert fake.calls[-1][1]["name"] == "host"  # no handle: the chat's own label
+    shared.membership  # noqa: B018
+    with shared.membership("main") as rec:
+        rec.clear()
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
+                                    "state": state(status="lobby", turn=None, length=None, you="@ben")})
+    say("new shared game", player="host")
+    assert fake.calls[-1][1]["name"] == "@ben"
+    with shared.membership("main") as rec:
+        assert rec["name"] == "@ben" and rec["name_handle"] == "ben"
+        rec.clear()
+    join_ok(fake)
+    say("join K7P3", chat="c2", player="host")
+    joins = [b for p, b in fake.calls if p.endswith("/join")]
+    assert joins[-1]["name"] == "@ben"
+
+
+def test_a_handle_claimed_after_joining_renames_the_player_once(fake):
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
+                                    "state": state(status="lobby", turn=None, length=None, you="host")})
+    say("new shared game", player="host")
+    say("board")
+    assert not any(p.endswith("/rename") for p, _ in fake.calls)  # no handle yet: nothing to rename
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    fake.replies["rename"] = (200, {"ok": True, "status": "renamed", "state": state(status="lobby", turn=None, you="@ben")})
+    say("board")
+    renames = [(p, b) for p, b in fake.calls if p.endswith("/rename")]
+    assert len(renames) == 1 and renames[0][0] == "/rooms/K7P3/rename"
+    assert renames[0][1]["handle"] == "ben" and renames[0][1]["token"] == "t" * 48
+    assert renames[0][1]["owner_key"] == shared.load_handle()["owner_key"]
+    with shared.membership("main") as rec:
+        assert rec["name"] == "@ben" and rec["name_handle"] == "ben"
+    say("board")
+    assert len([1 for p, _ in fake.calls if p.endswith("/rename")]) == 1  # done: never again
+
+
+def test_a_failed_rename_is_retried_at_most_every_ten_minutes(fake, monkeypatch):
+    clock = [2_000_000.0]
+    monkeypatch.setattr(shared.time, "time", lambda: clock[0])
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
+                                    "state": state(status="lobby", turn=None, length=None, you="host")})
+    say("new shared game", player="host")
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    fake.replies["rename"] = (404, {"ok": False, "status": "not_found", "message": "Not found."})  # an older server
+    say("board")
+    say("board")
+    n = lambda: len([1 for p, _ in fake.calls if p.endswith("/rename")])
+    assert n() == 1
+    with shared.membership("main") as rec:
+        assert rec["name"] == "host"
+    clock[0] += 601
+    say("board")
+    assert n() == 2
+
+
+def test_leave_never_tries_to_rename(fake):
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
+                                    "state": state(status="lobby", turn=None, length=None, you="host")})
+    say("new shared game", player="host")
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    say("leave")
+    assert not any(p.endswith("/rename") for p, _ in fake.calls)
+
+
+def vote_state(voters, **kw):
+    return state(votes={"count": len(voters), "needed": 2, "voters": voters}, **kw)
+
+
+def test_vote_cancel_event_asks_the_other_player_with_buttons(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": vote_state(["Ben"])})
+    r = shared.event("main", ev("vote_cancel", by="Mallory", votes=9, needed=9))
+    assert r["status"] == "vote_cancel"
+    assert r["message"] == ("Ben wants to cancel the game (1 of 2 votes). "
+                            "Type vote cancel to agree, or keep playing.")  # from the server's state, not the payload
+    assert r["question"] == "Cancel the game?"
+    assert r["buttons"] == [{"label": "Cancel the game", "value": "vote cancel"},
+                            {"label": "Keep playing", "value": "keep playing"}]
+    assert r["renders"]  # the board comes along
+
+
+def test_vote_cancel_event_is_quiet_when_stale_or_already_voted(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": vote_state(["Ana", "Ben"])})
+    assert shared.event("main", ev("vote_cancel"))["status"] == "ignored"  # I already voted
+    last = {"status": "cancelled", "word": "STONE", "votes": 2, "players": 2, "guesses": 3, "round": 1, "endedAt": 1}
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, last=last)})
+    other = json.dumps({"nota_event": {"v": 1, "id": "K7P3-1-vc2", "type": "vote_cancel", "room": "K7P3"}})
+    assert shared.event("main", other)["status"] == "ignored"  # the round already ended
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": vote_state([])})
+    other = json.dumps({"nota_event": {"v": 1, "id": "K7P3-1-vc3", "type": "vote_cancel", "room": "K7P3"}})
+    assert shared.event("main", other)["status"] == "ignored"  # no votes standing
+
+
+def test_keep_playing_answer_does_nothing(fake):
+    join_room(fake)
+    calls = len(fake.calls)
+    assert say("keep playing")["status"] == "ignored"
+    assert len(fake.calls) == calls
+
+
+def test_vote_cancel_button_answer_runs_vote_cancel(fake):
+    join_room(fake)
+    last = {"status": "cancelled", "word": "STONE", "votes": 2, "players": 2, "guesses": 3, "round": 1, "endedAt": 1}
+    fake.replies["vote"] = (200, {"ok": True, "status": "cancelled", "word": "STONE", "votes": 2, "needed": 2, "players": 2,
+                                  "state": state(status="over", turn=None, last=last)})
+    r = say("vote cancel")
+    assert r["status"] == "cancelled" and fake.calls[-1][0] == "/rooms/K7P3/vote"
+
+
+def test_game_over_event_tells_everyone_the_vote_cancelled_it(fake):
+    join_room(fake)
+    last = {"status": "cancelled", "word": "STONE", "votes": 2, "players": 2, "guesses": 3, "round": 1, "endedAt": 1}
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, last=last)})
+    r = shared.event("main", ev("game_over", status="cancelled"))
+    assert r["status"] == "game_over" and "Vote passed (2 of 2). The word was STONE." in r["message"]
+
+
+def test_vote_reply_says_the_voter_can_leave_right_away(fake):
+    join_room(fake)
+    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2,
+                                  "players": 2, "already": False, "state": state()})
+    r = say("vote cancel")
+    assert r["message"] == ("Ana votes to cancel: 1 of 2 needed (2 players). Waiting on the other player, "
+                            "or type leave to quit now (in a 2-player game that ends it).")
+    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2,
+                                  "players": 3, "already": True, "state": state()})
+    r = say("vote cancel")
+    assert r["message"] == ("Ana already voted: 1 of 2 needed (3 players). Waiting on the others, or type leave to quit now "
+                            "(only you drop out; the game goes on while 2 or more are left).")
+
+
+def test_a_voter_can_always_leave_after_voting(fake):
+    join_room(fake)
+    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2,
+                                  "players": 2, "already": False, "state": state()})
+    say("vote cancel")
+    fake.replies["leave"] = (200, {"ok": True, "status": "left", "room_closed": False})
+    r = say("leave")
+    assert r["status"] == "left" and shared.current_room("main") is None
+    assert fake.calls[-1][0] == "/rooms/K7P3/leave"

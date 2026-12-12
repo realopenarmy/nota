@@ -9,7 +9,7 @@ import {
   nextHandleHook, normalizeHandle, validOwnerKey, webhookLogLine, webhookOk,
   PING_REUSE_BAD_MS, PING_REUSE_OK_MS, pingReusable, pingVerdict, wakeResult,
   RELEASE_MIN_REJECTIONS, RELEASE_MIN_SPAN_MS, RELEASE_STATUSES, OWNER_CALL_WRITE_MS,
-  brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, type Broken,
+  brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, migrateName, type Broken,
 } from "../src/logic.ts";
 
 const BLOB = "\nant\ncat\nplant\nplane\nsteep\n";
@@ -316,4 +316,34 @@ test("ownerCallNeedsWrite: hourly, but always the first call after a run began",
   assert.equal(ownerCallNeedsWrite(1000, null, 1000 + OWNER_CALL_WRITE_MS), true);
   assert.equal(ownerCallNeedsWrite(4000, b, 6000), true);
   assert.equal(ownerCallNeedsWrite(5500, b, 6000), false);
+});
+
+
+test("migrateName carries rows, score and last win to the new name", () => {
+  const r = {
+    game: { rows: [{ player: "host" }, { player: "@mina" }, { player: "host" }] },
+    scores: { host: { points: 10, wins: 1 }, "@mina": { points: 5, wins: 0 } },
+    last: { winner: "host" },
+  };
+  migrateName(r, "host", "@ben");
+  assert.deepEqual(r.game.rows.map((x) => x.player), ["@ben", "@mina", "@ben"]);
+  assert.deepEqual(r.scores, { "@ben": { points: 10, wins: 1 }, "@mina": { points: 5, wins: 0 } });
+  assert.equal(r.last.winner, "@ben");
+});
+
+test("migrateName adds scores when the new name already has some, and ignores a no-op or an empty room", () => {
+  const r = { game: null, scores: { host: { points: 4, wins: 1 }, "@ben": { points: 6, wins: 2 } }, last: { winner: "@mina" } };
+  migrateName(r, "host", "@ben");
+  assert.deepEqual(r.scores, { "@ben": { points: 10, wins: 3 } });
+  assert.equal(r.last.winner, "@mina");
+  migrateName(r, "@ben", "@ben");
+  assert.deepEqual(r.scores, { "@ben": { points: 10, wins: 3 } });
+  const empty = { game: null, scores: {}, last: null };
+  migrateName(empty, "a", "b");
+  assert.deepEqual(empty, { game: null, scores: {}, last: null });
+});
+
+test("the handle name for a player always fits the name limit", () => {
+  assert.equal(cleanName("@" + "a".repeat(15)), "@" + "a".repeat(15));
+  assert.equal(uniqueName("@ben", ["@ben"]), "@ben 2");
 });

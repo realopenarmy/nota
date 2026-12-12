@@ -377,3 +377,24 @@ export async function firstSettledOrWait<T>(
     if (timer !== undefined) clearTimeout(timer);
   }
 }
+
+/** The bits of a room that remember a player by display name. */
+export interface NameBearing {
+  game: { rows: { player: string }[] } | null;
+  scores: Record<string, { points: number; wins: number }>;
+  last: { winner: string | null } | null;
+}
+
+/** A player was renamed: carry their rows, score and last win over to the new name (scores add up if the new name already has some). */
+export function migrateName(r: NameBearing, from: string, to: string): void {
+  if (from === to) return;
+  for (const row of r.game?.rows ?? []) if (row.player === from) row.player = to;
+  const s = r.scores[from];
+  if (s) {
+    const into = (r.scores[to] ??= { points: 0, wins: 0 });
+    into.points += s.points;
+    into.wins += s.wins;
+    delete r.scores[from];
+  }
+  if (r.last?.winner === from) r.last.winner = to;
+}
