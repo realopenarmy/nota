@@ -505,7 +505,7 @@ export class Room extends DurableObject<Env> {
     const r = this.room!;
     if (r.host !== me.id) {
       await this.save();
-      return this.ok(me, "waiting_for_host", { message: `Waiting for ${this.name(r.host)} to play the first word.` });
+      return this.ok(me, "waiting_for_host", { message: `Waiting for ${this.name(r.host)} to start the game.` });
     }
     if (r.players.length < MIN_PLAYERS) {
       await this.save();

@@ -148,7 +148,7 @@ def test_non_host_lobby_word_waits_for_host(fake):
                                    "message": "Waiting for Ana to play the first word.", "state": lobby})
     r = say("table")
     assert r["status"] == "waiting_for_host"
-    assert r["message"] == "Waiting for Ana to play the first word."
+    assert r["message"] == "Waiting for Ana to start the game."
 
 
 def test_invalid_first_word_does_not_start(fake):
@@ -204,7 +204,7 @@ def test_fast_in_lobby_sets_pace_without_starting(fake):
     fake.replies["pace"] = (200, {"ok": True, "status": "pace_set", "pace": "fast", "state": lobby})
     r = say("fast")
     assert r["status"] == "pace_set"
-    assert r["message"] == "Fast turns are on: 2 min + a 1-min warning. Play a word to start, or type start 5."
+    assert r["message"] == "Fast turns are on: 2 min + a 1-min warning. " + shared.HOST_START
     path, body = fake.calls[-1]
     assert path == "/rooms/K7P3/pace" and body["pace"] == "fast"
     assert not any(p.endswith("/start") or p.endswith("/guess") for p, _ in fake.calls)
@@ -332,7 +332,7 @@ def test_event_game_over_uses_server_result(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, last=last)})
     r = shared.event("main", ev("game_over", word="FAKE", winner="Mallory"))
     assert "Ben called it: PLANT! +25" in r["message"] and "Mallory" not in r["message"]
-    assert "Ana plays a word (or types start) for another round." in r["message"]
+    assert shared.HOST_START in r["message"]
     assert "Friends can join K7P3 or invite @name." in r["message"]
     assert r["renders"][0]["kind"] == "winner"
 
@@ -373,13 +373,13 @@ def test_over_text_invites_friends_and_mentions_start_n():
     st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
     msg = shared._over_text(st)
     assert msg == ("Vote passed (2 of 2). The word was STONE. "
-                   "Ana plays a word (or types start) for another round. "
+                   + shared.HOST_START + " "
                    "Friends can join K7P3 or invite @name.")
     last = {"status": "won", "word": "PLANT", "winner": "Ben", "points": 25, "guesses": 7,
             "votes": 0, "players": 2, "round": 1, "endedAt": 1}
     st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
     msg = shared._over_text(st)
-    assert msg.endswith("Ana plays a word (or types start) for another round. "
+    assert msg.endswith(shared.HOST_START + " "
                         "Friends can join K7P3 or invite @name.")
 
 
@@ -1391,3 +1391,93 @@ def test_vote_cancel_still_ends_only_the_round(fake):
                                   "players": 2, "already": False, "state": state()})
     assert say("vote cancel")["status"] != "room_closed"
     assert shared.current_room("main") == "K7P3"
+
+
+# ---- 2026-12-12.1: clearer "what do I do now" lines in the lobby and between rounds ----
+
+HOST_LINE = "Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word."
+
+
+def test_join_alert_tells_the_host_what_to_do_and_others_to_wait(fake):
+    join_room(fake)
+    players = [{"name": "@realopenarmy", "color": "#FF573E", "turn": False},
+               {"name": "@theopendoorguy", "color": "#14AAA4", "turn": False}]
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
+        code="K7P3", status="lobby", turn=None, host="@realopenarmy", you="@realopenarmy", players=players)})
+    r = shared.event("main", ev("player_joined", joined="@theopendoorguy"))
+    assert r["status"] == "player_joined"
+    assert r["message"] == ("@theopendoorguy joined K7P3. K7P3 · 2 players (@realopenarmy, @theopendoorguy). "
+                            + HOST_LINE)
+
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
+        code="K7P3", status="lobby", turn=None, host="@realopenarmy", you="@theopendoorguy", players=players)})
+    r = shared.event("main", ev("player_joined", joined="@cy", id="j2"))
+    assert r["message"] == ("@cy joined K7P3. K7P3 · 2 players (@realopenarmy, @theopendoorguy). "
+                            "Waiting for @realopenarmy to start the game.")
+
+
+def test_lobby_board_tells_host_and_non_host_what_to_do(fake):
+    join_room(fake)
+    players = [{"name": "Ana", "color": "#FF573E", "turn": False}, {"name": "Ben", "color": "#14AAA4", "turn": False}]
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
+        status="lobby", turn=None, length=None, host="Ana", you="Ana", players=players)})
+    r = say("board")
+    assert r["message"] == "K7P3 · 2 players (Ana, Ben). Invite with invite @name, or they type join K7P3. " + HOST_LINE
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
+        status="lobby", turn=None, length=None, host="Ana", you="Ben", players=players)})
+    assert say("board")["message"].endswith("Waiting for Ana to start the game.")
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
+        status="lobby", turn=None, length=None, host="Ana", you="Ana", players=players[:1])})
+    assert say("board")["message"].endswith("Play your first word once a friend joins.")
+
+
+def test_between_rounds_text_and_images_say_what_to_do(fake):
+    last = {"status": "won", "word": "PLANT", "winner": "Ben", "points": 25, "guesses": 7, "votes": 0,
+            "players": 2, "round": 1, "endedAt": 1}
+    host = state(status="over", turn=None, last=last, host="Ana", you="Ana")
+    guest = state(status="over", turn=None, last=last, host="Ana", you="Ben")
+    assert shared._over_text(host).endswith(HOST_LINE + " Friends can join K7P3 or invite @name.")
+    assert shared._over_text(guest).endswith("Waiting for Ana to start the game. Friends can join K7P3 or invite @name.")
+    assert shared._over_renders(host)[0]["hint"] == HOST_LINE.rstrip(".")
+    assert shared._over_renders(guest)[0]["hint"] == "Waiting for Ana to start the game"
+    cancelled = dict(last, status="cancelled", votes=2)
+    assert shared._over_renders(state(status="over", turn=None, last=cancelled, host="Ana", you="Ben"))[0]["note"] == \
+        "Waiting for Ana to start the game."
+
+
+def test_non_host_word_says_waiting_even_when_the_server_uses_old_wording(fake):
+    join_room(fake)
+    lobby = state(status="lobby", turn=None, length=None, rows=[], you="Ben", host="Ana")
+    fake.replies["guess"] = (200, {"ok": True, "status": "waiting_for_host",
+                                   "message": "Waiting for Ana to play the first word.", "state": lobby})
+    assert say("table")["message"] == "Waiting for Ana to start the game."
+
+
+def test_joiner_reply_says_waiting_for_the_host(fake):
+    lobby = state(status="lobby", turn=None, length=None, rows=[], you="Ben", host="Ana")
+    fake.replies["join"] = (201, {"ok": True, "status": "joined", "code": "K7P3", "token": "t" * 48, "state": lobby})
+    r = say("join K7P3", player="Ben")
+    assert r["status"] == "shared_joined"
+    assert r["message"].startswith("Joined K7P3. Players: Ana, Ben. Waiting for Ana to start the game.")
+
+
+def test_new_game_inside_a_room_says_what_to_do(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, host="Ana", you="Ana")})
+    r = say("new game")
+    assert r["status"] == "in_room"
+    assert r["message"] == "You're in K7P3. " + HOST_LINE + " Or type leave to play solo."
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="over", turn=None, host="Ana", you="Ben")})
+    assert say("new game")["message"] == "You're in K7P3. Waiting for Ana to start the game. Or type leave to play solo."
+
+
+def test_start_is_a_command_never_a_guess(fake):
+    for text, want in (("start", ("start", None)), ("start 5", ("start", "5")), ("Start 5.", ("start", "5")),
+                       ("start 10", ("start", "10"))):
+        assert cli.parse(text) == want, text
+    join_room(fake)
+    fake.replies["start"] = (200, {"ok": True, "status": "started", "state": state(status="active", length=5, round=1)})
+    r = say("start 5")
+    assert r["status"] == "started"
+    assert fake.calls[-1][0] == "/rooms/K7P3/start" and fake.calls[-1][1]["length"] == 5
+    assert not any(p.endswith("/guess") for p, _ in fake.calls)

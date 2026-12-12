@@ -148,7 +148,7 @@ If a friend's Nota doesn't answer within a few seconds, the invite still waits f
 Got an invite? Ben's Nota posts an invite card: "@ana invited you to a shared game", the room code in big letter tiles, the word length and the time left. Under it are two buttons. **Join game** joins that room; **Not now** leaves the invite waiting. The text under the card says "@ana invited you to a shared game (5 letters, room K7P3). Type join to play.", so plain `join` works too and accepts the newest invite. The card shows the inviter's X handle when their Nota has invites turned on; otherwise it shows their name in the room.
 
 You: `join`  
-Nota: Joined K7P3. Players: Ana, Ben. Waiting for Ana to play the first word.
+Nota: Joined K7P3. Players: Ana, Ben. Waiting for Ana to start the game.
 
 `join K7P3`
 
@@ -165,7 +165,7 @@ See the invites waiting for you. Each one lasts 24 hours, or until its room clos
 You: `invites`  
 Nota: Invites waiting: 1. @ana · room K7P3 · 5 letters · 23h left. Type join to play.
 
-Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @name or share code K7P3." If a friend types a word first: "Waiting for Ana to play the first word."
+Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @name or share code K7P3." If a friend types a word first: "Waiting for Ana to start the game."
 
 You: `crane`  
 Nota: Everyone's in · K7P3 · round 1 · 5 letters. Ana played CRANE: 1–0. Not it. Your turn, Ben (5:00).
@@ -173,7 +173,7 @@ Nota: Everyone's in · K7P3 · round 1 · 5 letters. Ana played CRANE: 1–0. No
 The host can type `fast` (or `normal`) in the lobby to set the turn speed without starting, then play a word. `start`, `start 5`, and `start 5 fast` still start a round with an empty board.
 
 You: `fast`  
-Nota: Fast turns are on: 2 min + a 1-min warning. Play a word to start, or type start 5.
+Nota: Fast turns are on: 2 min + a 1-min warning. Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word.
 
 You: `start 5`  
 Nota: K7P3 · round 1 · 5 letters · 5 min turns. Your turn, Ana (5:00). Any word ≤5 letters = clue; a 5-letter word = your call.

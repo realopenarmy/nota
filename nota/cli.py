@@ -125,9 +125,7 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
     if cmd == "leave":
         return shared.leave(chat)
     if cmd == "new":
-        room = shared.current_room(chat)
-        return {"status": "in_room", "renders": [],
-                "message": f"You're in {room}. Play a word to start (host), or leave to play solo."}
+        return shared.new_in_room(chat)
     if cmd in ("vote", "cancel"):
         return shared.vote(chat)
     if cmd == "board":

@@ -494,7 +494,23 @@ def render_cancelled(spec: dict, path: Path) -> Path:
     _text(img, (CX, y + 120), f"by vote  \u00b7  {v} of {a} active player{'s' if a != 1 else ''}", italic(30, 450), MUTED)
     pr = spec["probes"]
     _text(img, (CX, y + 170), f"{pr} guess{'es' if pr != 1 else ''} made", italic(26), DIM)
-    _text(img, (CX, y + 270), spec.get("note", "Type new game to play again."), italic(30, 480), SEAL)
+    note = spec.get("note", "Type new game to play again.")
+    nf = italic(30, 480)
+    if nf.getlength(note) <= 900 * S or " " not in note:
+        _text(img, (CX, y + 270), note, nf, SEAL)
+    else:  # a long note wraps onto two centred lines instead of running off the page
+        words, lines, cur = note.split(" "), [], ""
+        for w in words:
+            trial = (cur + " " + w).strip()
+            if cur and nf.getlength(trial) > 900 * S:
+                lines.append(cur)
+                cur = w
+            else:
+                cur = trial
+        lines.append(cur)
+        top = y + 270 - 20 * (len(lines) - 1)
+        for i, ln in enumerate(lines):
+            _text(img, (CX, top + 40 * i), ln, nf, SEAL)
     _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"))
     return _finish(img, path)
 

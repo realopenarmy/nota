@@ -2,6 +2,15 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-12.1
+
+Nota now says clearly whose move it is and what to do when a shared game is waiting to start.
+
+- **Host:** in the lobby and between rounds, the host now reads "Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word." This replaces "Play the first word to start." on the alert when a friend joins, "Play the first word to start, or type start 5." on the lobby board, the between-rounds line "Ana plays a word (or types start) for another round.", the "Play a word to start" hint after `fast`/`normal`, the hint on the result pictures, and the reply to `new game` inside a room.
+- **Other players:** they read "Waiting for @host to start the game." (the host's real name or @handle) instead of "Waiting for … to play the first word." This includes the alert a non-host gets when someone joins, the lobby board, the reply to `join`, and the reply when they type a word before the host starts. The client uses this wording even if the server still sends the older sentence.
+- **Unchanged:** while the host is alone, Nota still says "Play your first word once a friend joins." The leading "@x joined CODE. CODE · N players (…)" part of the join alert is unchanged.
+- **Server:** the server's own "waiting for host" reply now uses the new wording too.
+
 ## 2026-12-11.5
 
 A second Nota on the same computer can now take over turn alerts, and a few silent or blocked moments now answer back.
