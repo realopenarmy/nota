@@ -14,6 +14,8 @@ design, the winner and cancelled cards, the avatar, and the code in this reposit
 and authored by RealOpenArmy, first created in December 2026. `CHANGELOG.md` is the dated record of
 how the work developed. The repository's commit history adds timestamps.
 
+On December 12, 2026 the rules were revised by RealOpenArmy: in shared rooms each turn is one guess, whether it is a clue or a call, while solo play stays unlimited; every win scores 1 point; and a keep-playing button clears the cancel votes.
+
 ## Name, logo and art
 
 "Nota" is the name of this game. The Nota name, the Nota logo and avatar (burgundy notebook "N"

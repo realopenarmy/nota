@@ -212,9 +212,9 @@ Nota: You left K7P3. Type new game or new shared game.
 
 ## Tips
 
-- Short words are great for testing a few letters at a time: `at`.
+- Short words are great for testing a few letters at a time: `at`. In a shared room each one is your guess for that turn.
 - Compare two guesses that differ by one letter to find out about that letter.
-- Calls are free too, so call as soon as you're fairly sure.
+- A wrong call costs no points, so call as soon as you're fairly sure. In a shared room it still uses your turn.
 
 By playing you agree to `TERMS.md`. © Nota, all rights reserved.
 
