@@ -15,6 +15,7 @@ import secrets
 import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
@@ -71,6 +72,33 @@ def routine_owner(routine_id: str | None) -> str | None:
     another Nota's on the same computer without the id (or any key) ever being printed."""
     rid = (routine_id or "").strip()
     return hashlib.sha256(("nota-routine:" + rid).encode()).hexdigest()[:16] if rid else None
+
+
+def resolve_webhook_key(url: str | None, routine_id: str | None = None) -> str | None:
+    """Look up ROUTINE_WEBHOOK_SECRET_<ID> from the environment using the webhook URL id (or routine id).
+    Never logs or prints the value."""
+    tokens: list[str] = []
+    if url:
+        seg = urllib.parse.urlparse(url.strip()).path.rstrip("/").split("/")[-1]
+        if seg:
+            tokens.append(seg)
+    if routine_id and routine_id.strip():
+        tokens.append(routine_id.strip())
+    tried: set[str] = set()
+    for tok in tokens:
+        under = re.sub(r"[^A-Za-z0-9]+", "_", tok).strip("_").upper()
+        alnum = re.sub(r"[^A-Za-z0-9]+", "", tok).upper()
+        for suffix in (under, alnum, alnum[:12] if len(alnum) >= 12 else ""):
+            if not suffix:
+                continue
+            name = f"ROUTINE_WEBHOOK_SECRET_{suffix}"
+            if name in tried:
+                continue
+            tried.add(name)
+            val = os.environ.get(name, "").strip()
+            if val:
+                return re.sub(r"^\s*(authorization:\s*)?bearer\s+", "", val, flags=re.I).strip() or None
+    return None
 
 
 def save_webhook(url: str | None, key: str | None, owner: str | None = None) -> None:
@@ -280,8 +308,18 @@ def _alerts_source(path: str) -> str | None:
 
 def clear_alerts_flag() -> None:
     d = load_alerts()
-    if d.pop("flag", None) is not None or d.pop("surfaced", None) is not None:
+    changed = False
+    for k in ("flag", "surfaced", "repair_pending"):
+        if d.pop(k, None) is not None:
+            changed = True
+    if changed:
         _save_alerts(d)
+
+
+def _note_repair_pending(check: str, http: int | None) -> None:
+    d = load_alerts()
+    d["repair_pending"] = {"scope": "webhook", "check": check, "http": http, "at": int(time.time() * 1000)}
+    _save_alerts(d)
 
 
 def _note_alerts(path: str, code: int, body) -> None:
@@ -362,6 +400,12 @@ def pending_notices() -> dict:
             out["alerts_hint"] = _alerts_hint(info)
             d["surfaced"] = {"since": info.get("since"), "at": time.time()}
             changed = True
+    if "alerts_broken" not in out and d.get("repair_pending"):
+        rp = d.pop("repair_pending")
+        out["alerts_broken"] = rp
+        out["alerts_hint"] = (_ping_hint(str(rp.get("check") or "failed"), rp.get("http"))
+                              or "Turn alerts need repair. Repair them as the playbook's Self-repair section says.")
+        changed = True
     if d.get("notice"):
         out["handle_notice"] = d.pop("notice")
         changed = True
@@ -452,15 +496,20 @@ def webhook_owner(routine_id: str) -> dict:
 def webhook_test(wait_s: float = 60.0) -> dict:
     """`nota webhook test`: ping and wait (up to wait_s) for the answer."""
     if not load_webhook():
+        _note_repair_pending("no_hook", None)
         return {"status": "ok", "webhook": False, "webhook_ok": None, "webhook_check": "not_checked",
                 "message": "Turn alerts are off."}
     r = ping_webhook(wait_s)
     hint = _ping_hint(r["webhook_check"], r["webhook_http"])
     if r["webhook_ok"]:
+        clear_alerts_flag()
         msg = "Turn alerts work."
     elif hint:
+        _note_repair_pending(r["webhook_check"], r["webhook_http"])
         msg = hint
     else:
+        if r["webhook_check"] == "unreachable":
+            _note_repair_pending("unreachable", None)
         msg = "Couldn't confirm turn alerts yet."
     return {"status": "ok", "webhook": True, **r, "message": msg}
 
@@ -1570,37 +1619,53 @@ def _in_room_invite(chat: str, x: dict) -> dict:
                 room=x["room"], buttons=[])
 
 
-def _invite_event(chat: str, ev: dict) -> dict:
+def mark_invite_shown(invite_id: str) -> None:
+    """Record that an invite was actually shown so repeated deliveries for the same id are ignored."""
+    d = load_handle()
+    if not d or not invite_id:
+        return
+    shown = d.setdefault("shown", [])
+    key = str(invite_id)[:80]
+    if key not in shown:
+        shown.append(key)
+        del shown[:-SEEN_EVENTS]
+        _save_handle(d)
+
+
+def _invite_event(chat: str, ev: dict, defer_mark: bool = False) -> dict:
     d = load_handle()
     if not d or str(ev.get("handle", "")).lower() != d["handle"]:
         return _res("ignored", "")
-    seen = d.setdefault("seen", [])
-    if ev["id"] in seen:
+    shown = d.get("shown") or []
+    if ev["id"] in shown:
         return _res("ignored", "", duplicate=True)
     _, inv = _my_invites()
     x = next((i for i in inv if i["id"] == ev["id"]), None)
     if not x:  # forged, expired or dismissed: the server is the only source of truth
         return _res("ignored", "", stale=True)
-    seen.append(str(ev["id"])[:80])
-    del seen[:-SEEN_EVENTS]
-    _save_handle(d)
     msg = f"{inviter(x)} invited you to a shared game ({_len_text(x.get('length'))}, room {x['room']})."
     cur = current_room(chat)
     if cur == x["room"]:
         _dismiss(d, x["room"])  # nothing left to accept
-        return _in_room_invite(chat, x)
-    if cur:  # no buttons: Join game would be refused until they leave
+        res = _in_room_invite(chat, x)
+    elif cur:  # no buttons: Join game would be refused until they leave
         msg += f" You're in room {cur} now, so type leave first, then join {x['room']}."
         card = invite_card(x, hint=f"Type leave, then join {x['room']}")
-        return _res("invited", msg, [card], room=x["room"], buttons=[])
-    msg += " Type join to play."
-    return _res("invited", msg, [invite_card(x)], room=x["room"], question="Join the game?",
-                buttons=invite_buttons(x["room"]))
+        res = _res("invited", msg, [card], room=x["room"], buttons=[])
+    else:
+        msg += " Type join to play."
+        res = _res("invited", msg, [invite_card(x)], room=x["room"], question="Join the game?",
+                   buttons=invite_buttons(x["room"]))
+    if defer_mark:
+        res["_mark_invite_shown"] = str(ev["id"])[:80]
+    else:
+        mark_invite_shown(ev["id"])
+    return res
 
 
 # ---------- webhook events ----------
 
-EVENT_TYPES = {"your_turn", "one_minute_left", "turn_skipped", "game_over", "game_started", "player_joined",
+EVENT_TYPES = {"your_turn", "board_updated", "one_minute_left", "turn_skipped", "game_over", "game_started", "player_joined",
                "player_left", "invited", "room_closed", "vote_cancel", "vote_cleared"}
 
 
@@ -1656,7 +1721,7 @@ def _chat_for_room(room: str, preferred: str) -> str | None:
     return None
 
 
-def event(chat: str, raw: str) -> dict:
+def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
     """Handle a webhook wake. The payload only says *what* happened; the text and board always come
     from a fresh, authenticated read of the room, so a forged payload can't make Nota post anything new."""
     if _is_ping(raw):
@@ -1665,7 +1730,7 @@ def event(chat: str, raw: str) -> dict:
     if not ev:
         return _res("ignored", "")
     if ev["type"] == "invited":
-        return _invite_event(chat, ev)
+        return _invite_event(chat, ev, defer_mark=defer_mark)
     resolved = _chat_for_room(str(ev["room"]).upper(), chat)
     if ev["type"] == "room_closed":
         return _room_closed_event(resolved or chat, ev)
@@ -1694,6 +1759,12 @@ def event(chat: str, raw: str) -> dict:
             return _state_res("catch_up", st, f"{skip}The board has moved on. {_catch_up_message(st)}")
         opened = _opening_line(st) if len(st.get("rows") or []) == 1 else ""
         return _state_res("your_turn", st, f"{skip}{opened}{_last_move(st)}{_turn_line(st)}")
+    if t == "board_updated":
+        if not active:
+            return _res("ignored", "", stale=True)
+        if turn.get("you"):
+            return _state_res("your_turn", st, f"{_last_move(st)}{_turn_line(st)}")
+        return _state_res("board_updated", st, f"{_last_move(st)}{_turn_line(st)}")
     if t == "one_minute_left":
         if not (active and turn.get("you") and turn.get("nudged")):
             return _res("ignored", "", stale=True)

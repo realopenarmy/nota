@@ -416,3 +416,72 @@ export function migrateName(r: NameBearing, from: string, to: string): void {
   }
   if (r.last?.winner === from) r.last.winner = to;
 }
+
+/** Automatic invite retry schedule: if the recipient's Nota hasn't asked for its invites within ~1 min,
+ * resend the same invite to its turn-alert routine with increasing gaps (1m, +2m, +5m = 3 retries). */
+export const INVITE_RETRY_DELAYS_MS = [60_000, 120_000, 300_000] as const;
+
+export interface InviteRetry { attempts: number; nextAt: number }
+
+/** Keep only retry entries for still-valid (unexpired, undismissed) invites. */
+export function pruneInviteRetries(
+  retries: Record<string, InviteRetry> | undefined,
+  invites: Invite[],
+  now: number,
+): Record<string, InviteRetry> {
+  if (!retries) return {};
+  const valid = new Set(invites.filter((x) => x.exp > now).map((x) => x.id));
+  const out: Record<string, InviteRetry> = {};
+  for (const [id, r] of Object.entries(retries)) {
+    if (valid.has(id)) out[id] = r;
+  }
+  return out;
+}
+
+/** Schedule the first automatic retry for a newly stored invite. */
+export function scheduleInviteRetry(
+  retries: Record<string, InviteRetry> | undefined,
+  invites: Invite[],
+  inv: Invite,
+  now: number,
+): Record<string, InviteRetry> {
+  const next = pruneInviteRetries(retries, invites, now);
+  next[inv.id] = { attempts: 0, nextAt: now + INVITE_RETRY_DELAYS_MS[0] };
+  return next;
+}
+
+/** Earliest pending retry timestamp, or null if none. */
+export function nextInviteRetryAt(retries: Record<string, InviteRetry> | undefined): number | null {
+  if (!retries) return null;
+  let earliest: number | null = null;
+  for (const r of Object.values(retries)) {
+    if (earliest === null || r.nextAt < earliest) earliest = r.nextAt;
+  }
+  return earliest;
+}
+
+/** Advance any due invite retries: returns the invites to resend (with 1-based attempt number) and the updated map. */
+export function popDueInviteRetries(
+  retries: Record<string, InviteRetry> | undefined,
+  invites: Invite[],
+  now: number,
+): { due: { invite: Invite; attempt: number }[]; next: Record<string, InviteRetry> } {
+  const valid = invites.filter((x) => x.exp > now);
+  const byId = new Map(valid.map((x) => [x.id, x]));
+  const next: Record<string, InviteRetry> = {};
+  const due: { invite: Invite; attempt: number }[] = [];
+  for (const [id, r] of Object.entries(retries ?? {})) {
+    const inv = byId.get(id);
+    if (!inv) continue;
+    if (r.nextAt <= now) {
+      const attempt = r.attempts + 1;
+      due.push({ invite: inv, attempt });
+      if (attempt < INVITE_RETRY_DELAYS_MS.length) {
+        next[id] = { attempts: attempt, nextAt: now + INVITE_RETRY_DELAYS_MS[attempt] };
+      }
+    } else {
+      next[id] = r;
+    }
+  }
+  return { due, next };
+}

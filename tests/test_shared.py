@@ -1766,3 +1766,97 @@ def test_inviting_own_handle_says_so(fake):
     r = say("invite @ana")
     assert r["status"] == "rejected"
     assert r["message"] == "That's your own handle. Invite a friend with invite @handle."
+
+
+# ---------- 2026-12-18.3: auto turn-alert registration, invite retries, board_updated ----------
+
+def test_webhook_set_resolves_sender_key_from_env_without_printing_it(fake, monkeypatch, capsys):
+    secret = "super-secret-routine-key-xyz"
+    monkeypatch.setenv("ROUTINE_WEBHOOK_SECRET_69E977EA8719", f"Bearer {secret}")
+    cli.main(["webhook", "set", "--url", "https://api2.cursor.sh/automations/webhook/69e977ea8719", "--routine-id", "rt-1"])
+    out = capsys.readouterr().out
+    data = json.loads(out)
+    assert data["webhook"] is True and data["key"] is True
+    assert secret not in out
+    assert shared.load_webhook()["key"] == secret
+
+
+def test_failed_webhook_test_flags_repair_for_next_use_and_passes_clear_it(fake, monkeypatch):
+    monkeypatch.setattr(shared, "PING_POLL_S", 0.0)
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@Ben")
+    shared.set_webhook(None, "https://example.com/hook", "secret-key-value")
+    fake.replies["ping"] = ping_reply("rejected", False, 404)
+    r = shared.webhook_test(0)
+    assert r["webhook_ok"] is False
+    # Next normal command surfaces alerts_broken so Nota retries repair automatically
+    nxt = cli.finish({"status": "ok", "message": "hi", "renders": []}, "main", "say")
+    assert nxt["alerts_broken"]["http"] == 404 and "alerts_hint" in nxt
+    # Passing test clears any pending repair
+    fake.replies["ping"] = ping_reply("ok", True, 200)
+    ok = shared.webhook_test(0)
+    assert ok["webhook_ok"] is True
+    assert shared.load_alerts().get("repair_pending") is None
+
+
+def test_invited_event_not_dropped_for_legacy_seen_and_marks_shown_only_after_render(fake, monkeypatch, capsys):
+    with_handle(fake, [inv()])
+    # Simulate an older state where the invite id was in legacy "seen" but never actually shown
+    d = shared.load_handle()
+    d["seen"] = [inv()["id"]]
+    shared._save_handle(d)
+
+    body = {"context": "x", "nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
+    # If rendering fails before output, the invite must NOT be marked shown
+    from nota import render as render_mod
+    monkeypatch.setattr(render_mod, "render", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        cli.main(["event", "--chat", "main", json.dumps(body)])
+    assert inv()["id"] not in (shared.load_handle().get("shown") or [])
+
+    # Once rendering succeeds, the invite is returned AND marked shown, so a repeat is ignored
+    monkeypatch.undo()
+    cli.main(["event", "--chat", "main", json.dumps(body)])
+    first = json.loads(capsys.readouterr().out)
+    assert first["status"] == "invited" and len(first["images"]) == 1
+    assert inv()["id"] in (shared.load_handle().get("shown") or [])
+
+    cli.main(["event", "--chat", "main", json.dumps(body)])
+    second = json.loads(capsys.readouterr().out)
+    assert second["status"] == "ignored"
+
+
+def test_board_updated_event_sends_board_with_last_move_and_next_turn(fake):
+    join_room(fake)
+    st = state(
+        players=[
+            {"name": "@ana", "color": "#FF573E", "turn": False},
+            {"name": "@ben", "color": "#3E8BFF", "turn": True},
+            {"name": "@cy", "color": "#2E9E5B", "turn": False},
+        ],
+        rows=[{"player": "@ana", "word": "OPEN", "a": 2, "b": 1, "kind": "probe", "color": "#FF573E"}],
+        turn={"player": "@ben", "you": False, "seq": 2, "deadline": 1_700_000_300_000, "skip_at": 1_700_000_360_000, "nudged": False},
+        you="@cy",
+    )
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st})
+    ev = {"nota_event": {"v": 1, "id": "K7P3-bu-1", "type": "board_updated", "room": "K7P3", "by": "@ana", "word": "OPEN", "turn": "@ben"}}
+    r = shared.event("main", json.dumps(ev))
+    assert r["status"] == "board_updated"
+    assert len(r["renders"]) == 1
+    assert "@ana · OPEN 2–1." in r["message"]
+    assert "@ben's turn" in r["message"]
+    assert "Your turn" not in r["message"]
+
+    # If the round already moved on to this player's own turn, report your_turn
+    st_me = {**st, "turn": {**st["turn"], "player": "@cy", "you": True}}
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st_me})
+    ev2 = {"nota_event": {"v": 1, "id": "K7P3-bu-2", "type": "board_updated", "room": "K7P3"}}
+    r2 = shared.event("main", json.dumps(ev2))
+    assert r2["status"] == "your_turn" and "Your turn, @cy" in r2["message"]
+
+    # If the round already ended, ignore as stale
+    st_over = {**st, "status": "over", "turn": None}
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st_over})
+    ev3 = {"nota_event": {"v": 1, "id": "K7P3-bu-3", "type": "board_updated", "room": "K7P3"}}
+    r3 = shared.event("main", json.dumps(ev3))
+    assert r3["status"] == "ignored" and r3.get("stale") is True

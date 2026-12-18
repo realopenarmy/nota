@@ -2,6 +2,15 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-18.3
+
+Turn alerts register and repair themselves without asking for keys, missed invites retry automatically, and every player gets the updated board after each guess.
+
+- **Automatic turn-alert setup and repair.** Removed every instruction in `SETUP.md`, `PLAYBOOK.md`, and `GUIDE.md` that asked anyone to paste a sender key or webhook URL or fall back to typing `board`. `nota webhook set` now resolves `ROUTINE_WEBHOOK_SECRET_<ID>` from the environment automatically when `--key` is omitted (never displaying or logging the key), and `nota webhook test` flags failed registrations/tests so Nota automatically looks up (or recreates) its "Nota turn alerts" routine and retries repair on the next use. Existing ask-before-resuming behavior for paused routines is preserved.
+- **Automatic invite retries.** When an invite is sent to a claimed handle, the handle Durable Object now schedules an alarm (~1 minute later) to resend the same invite (with a distinct `Idempotency-Key` header) up to 3 times (+1m, +2m, +5m) if the recipient's Nota hasn't called `/handles/<handle>/invites`. Retries stop as soon as the recipient's Nota checks invites, joins/dismisses the room, or the invite expires. On the client, `nota event` now tracks `shown` separately from legacy `seen` and marks an invite shown only after the invite card renders, so repeated deliveries aren't dropped unless an earlier attempt actually produced the card.
+- **Updated board for every player after each guess.** In 3+ player rooms, `playGuess` now sends a `board_updated` event to every other player who is not up next (2-player games and winning guesses are unchanged; host opening words still use `game_started`). New clients post the updated board picture (which underlines whoever's turn it is in red) with who played and whose turn is next; older clients safely ignore `board_updated`.
+- **Client and server.** Server version bumped to `2026-12-18.3` (not yet deployed). Guide, README, playbook, setup, and `Nota-How-to-Play.pdf` updated.
+
 ## 2026-12-18.2
 
 Nota's first messages and invite replies are shorter, with buttons for the next step.

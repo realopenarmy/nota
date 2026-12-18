@@ -80,3 +80,39 @@ test("a winning call ends the round and does not pass the turn; points don't dep
   assert.equal(w2.body.status, "won");
   assert.equal(w2.body.points, 1);
 });
+
+test("a guess in a 3+ player room sends board_updated to non-next players only", async () => {
+  const { room, tokens, sent } = await newRoom({ players: ["ana", "ben", "cy", "dan"] });
+  const r = await room.guess(tokens.ana, "ant");
+  assert.equal(r.body.status, "wrong_call");
+  assert.deepEqual(to(sent, "your_turn"), ["ben"]);
+  assert.deepEqual(to(sent, "board_updated"), ["cy", "dan"]);
+  const bu = sent.find((s) => s.type === "board_updated")!;
+  assert.equal(bu.extra.by, "ana");
+  assert.equal(bu.extra.word, "ANT");
+  assert.equal(bu.extra.turn, "ben");
+});
+
+test("a guess in a 2-player room sends only your_turn and no board_updated", async () => {
+  const { room, tokens, sent } = await newRoom({ players: ["ana", "ben"] });
+  await room.guess(tokens.ana, "ant");
+  assert.deepEqual(to(sent, "your_turn"), ["ben"]);
+  assert.deepEqual(to(sent, "board_updated"), []);
+});
+
+test("a winning guess sends game_over to others and no board_updated", async () => {
+  const { room, tokens, sent } = await newRoom({ players: ["ana", "ben", "cy"] });
+  const w = await room.guess(tokens.ana, "planet");
+  assert.equal(w.body.status, "won");
+  assert.deepEqual(to(sent, "game_over"), ["ben", "cy"]);
+  assert.deepEqual(to(sent, "board_updated"), []);
+  assert.deepEqual(to(sent, "your_turn"), []);
+});
+
+test("host opening word sends game_started to others without duplicate board_updated", async () => {
+  const { room, tokens, sent } = await newRoom({ players: ["ana", "ben", "cy"], started: false });
+  await room.guess(tokens.ana, "stone");
+  assert.deepEqual(to(sent, "your_turn"), ["ben"]);
+  assert.deepEqual(to(sent, "game_started"), ["cy"]);
+  assert.deepEqual(to(sent, "board_updated"), []);
+});

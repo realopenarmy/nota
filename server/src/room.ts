@@ -1,7 +1,7 @@
 // One Durable Object per room. Holds the secret word, the turn order, timers (alarm) and webhooks.
 // The same class also backs handle records: the object named "@<handle>" stores which Nota claimed an
-// X handle (a hash of its owner key), that Nota's webhook, and its pending invites. Those objects never
-// hold a room and never set an alarm; room codes can't start with "@", so the two never meet.
+// X handle (a hash of its owner key), that Nota's webhook, and its pending invites (with alarms for
+// automatic invite retries). Room codes can't start with "@", so the two never meet.
 import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
@@ -13,6 +13,7 @@ import {
   PING_WAIT_MS, PINGS_PER_HOUR, pingReusable, pingVerdict, wakeResult,
   type HookOutcome, type HookStatus, type PingRec, type WakeResult,
   brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, type Broken,
+  nextInviteRetryAt, popDueInviteRetries, pruneInviteRetries, scheduleInviteRetry, type InviteRetry,
 } from "./logic";
 import { secretWords, validBlob } from "./words";
 
@@ -58,6 +59,7 @@ interface HandleRec {
   claimedAt: number; updatedAt: number;
   broken?: Broken; // self-repair flag for the handle's hook; also drives the cautious release
   lastOwnerCall?: number; // last authenticated owner-key call (an active Nota is never released)
+  inviteRetries?: Record<string, InviteRetry>; // pending automatic retries for unchecked invites
 }
 const HANDLE_INBOUND_PER_HOUR = 20;
 export interface Reply { http: number; body: Record<string, unknown> }
@@ -201,6 +203,7 @@ export class Room extends DurableObject<Env> {
 
   private static CONTEXT: Record<string, string> = {
     your_turn: "your turn",
+    board_updated: "A word was played",
     one_minute_left: "1 minute left on your turn",
     turn_skipped: "Your turn was skipped",
     game_over: "The game is over",
@@ -214,12 +217,12 @@ export class Room extends DurableObject<Env> {
     ping: "setup check, nothing to post",
   };
 
-  private static async post(hook: Hook, event: Record<string, unknown>, attempts = 2, timeoutMs = WEBHOOK_TIMEOUT_MS): Promise<HookOutcome> {
+  private static async post(hook: Hook, event: Record<string, unknown>, attempts = 2, timeoutMs = WEBHOOK_TIMEOUT_MS, idempotencyKey?: string): Promise<HookOutcome> {
     const body = JSON.stringify({
       context: `Nota shared game ${event.room}: ${Room.CONTEXT[event.type as string] ?? event.type}. Pass this whole JSON body to nota event.`,
       nota_event: event,
     });
-    const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": String(event.id), "user-agent": "nota-server" };
+    const headers: Record<string, string> = { "content-type": "application/json", "idempotency-key": idempotencyKey ?? String(event.id), "user-agent": "nota-server" };
     if (hook.key) headers.authorization = `Bearer ${hook.key}`;
     let last: HookOutcome = { ok: false, status: "error" };
     for (let attempt = 0; attempt < attempts; attempt++) {
@@ -254,8 +257,8 @@ export class Room extends DurableObject<Env> {
   }
 
   // Run the fetch on this (delivery) object. waitUntil keeps it going if the room stops awaiting.
-  async hookDeliver(hook: Hook, event: Record<string, unknown>): Promise<HookOutcome> {
-    const p = Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS);
+  async hookDeliver(hook: Hook, event: Record<string, unknown>, idempotencyKey?: string): Promise<HookOutcome> {
+    const p = Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS, idempotencyKey);
     this.ctx.waitUntil(p.then(() => undefined));
     return p;
   }
@@ -549,10 +552,12 @@ export class Room extends DurableObject<Env> {
     // Rejected words and repeats returned above, so they never use the turn.
     this.advance(g, now);
     const out = this.turnEvent(g);
-    if (extra.opened) {
-      for (const p of this.others(me)) {
-        if (p.id === g.turn) continue;
+    for (const p of this.others(me)) {
+      if (p.id === g.turn) continue;
+      if (extra.opened) {
         out.push(this.ev("game_started", p, { turn: this.name(g.turn), length: g.secret.length, deadline: g.deadline }));
+      } else {
+        out.push(this.ev("board_updated", p, { by: me.name, word, a, b, kind, turn: this.name(g.turn), deadline: g.deadline }));
       }
     }
     await this.save();
@@ -803,6 +808,7 @@ export class Room extends DurableObject<Env> {
     if (nb === undefined) return;
     if (nb && shouldRelease(nb, rec.lastOwnerCall)) {
       console.log(`nota handle auto-released after ${nb.relCount} refusals over ${Math.round((nb.relAt! - nb.relSince!) / 3600_000)}h`);
+      await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       return;
     }
@@ -836,8 +842,15 @@ export class Room extends DurableObject<Env> {
   async handleRelease(key: unknown): Promise<Reply> {
     const rec = await this.hauth(key);
     if ("http" in rec) return rec;
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     return { http: 200, body: { ok: true, status: "released", handle: rec.handle } };
+  }
+
+  private async syncHandleAlarm(retries: Record<string, InviteRetry> | undefined): Promise<void> {
+    const at = nextInviteRetryAt(retries);
+    if (at !== null) await this.ctx.storage.setAlarm(at);
+    else await this.ctx.storage.deleteAlarm();
   }
 
   async handleInvites(key: unknown): Promise<Reply> {
@@ -845,15 +858,27 @@ export class Room extends DurableObject<Env> {
     if ("http" in rec) return rec;
     const now = Date.now();
     const invites = rec.invites.filter((x) => x.exp > now);
-    if (invites.length !== rec.invites.length) await this.ctx.storage.put("handle", { ...rec, invites });
+    const hadRetries = !!(rec.inviteRetries && Object.keys(rec.inviteRetries).length);
+    if (invites.length !== rec.invites.length || hadRetries) {
+      const next: HandleRec = { ...rec, invites };
+      delete next.inviteRetries;
+      await this.ctx.storage.put("handle", next);
+      if (hadRetries) await this.ctx.storage.deleteAlarm();
+    }
     return { http: 200, body: { ok: true, status: "invites", handle: rec.handle, invites: [...invites].reverse(), now, ...Room.handleFlag(rec) } };
   }
 
   async handleDismiss(key: unknown, room: unknown): Promise<Reply> {
     const rec = await this.hauth(key);
     if ("http" in rec) return rec;
+    const now = Date.now();
     const invites = rec.invites.filter((x) => x.room !== String(room ?? "").toUpperCase());
-    await this.ctx.storage.put("handle", { ...rec, invites });
+    const retries = pruneInviteRetries(rec.inviteRetries, invites, now);
+    const next: HandleRec = { ...rec, invites };
+    if (Object.keys(retries).length) next.inviteRetries = retries;
+    else delete next.inviteRetries;
+    await this.ctx.storage.put("handle", next);
+    await this.syncHandleAlarm(next.inviteRetries);
     return { http: 200, body: { ok: true, status: "dismissed", left: invites.length, ...Room.handleFlag(rec) } };
   }
 
@@ -872,7 +897,15 @@ export class Room extends DurableObject<Env> {
     const flood = inbound.length >= HANDLE_INBOUND_PER_HOUR;
     if (!flood) {
       inbound.push(now);
-      await this.ctx.storage.put("handle", { ...rec, inbound, invites: addInvite(rec.invites, inv, now) });
+      const invites = addInvite(rec.invites, inv, now);
+      const retries = rec.hook
+        ? scheduleInviteRetry(rec.inviteRetries, invites, inv, now)
+        : pruneInviteRetries(rec.inviteRetries, invites, now);
+      const next: HandleRec = { ...rec, inbound, invites };
+      if (Object.keys(retries).length) next.inviteRetries = retries;
+      else delete next.inviteRetries;
+      await this.ctx.storage.put("handle", next);
+      await this.syncHandleAlarm(next.inviteRetries);
     }
     return { registered: true, stored: !flood, hook: flood ? null : rec.hook, broken: !!rec.broken };
   }
@@ -885,9 +918,43 @@ export class Room extends DurableObject<Env> {
 
   // ---------- timers ----------
 
+  private async handleAlarm(rec: HandleRec): Promise<void> {
+    const now = Date.now();
+    const invites = rec.invites.filter((x) => x.exp > now);
+    if (!rec.hook) {
+      const next: HandleRec = { ...rec, invites };
+      delete next.inviteRetries;
+      await this.ctx.storage.put("handle", next);
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const { due, next: retries } = popDueInviteRetries(rec.inviteRetries, invites, now);
+    const updated: HandleRec = { ...rec, invites };
+    if (Object.keys(retries).length) updated.inviteRetries = retries;
+    else delete updated.inviteRetries;
+    await this.ctx.storage.put("handle", updated);
+    await this.syncHandleAlarm(updated.inviteRetries);
+    if (!due.length) return;
+    const hook = rec.hook;
+    const flagged = !!rec.broken;
+    this.ctx.waitUntil(Promise.all(due.map(({ invite, attempt }) => {
+      const event = { v: 1, type: "invited", handle: rec.handle, ...invite };
+      const deliveryId = `${invite.id}-r${attempt}`;
+      return this.hookStub(deliveryId).hookDeliver(hook, event, deliveryId).then(async (o) => {
+        if (!(isRefusal(o.status) || (o.ok && flagged))) return;
+        await this.handleWake(hook.url, o.status);
+      }).catch(() => undefined);
+    })));
+  }
+
   async alarm(): Promise<void> {
     const r = this.room;
-    if (!r) { await this.ctx.storage.deleteAll(); return; }
+    if (!r) {
+      const rec = await this.hrec();
+      if (rec) { await this.handleAlarm(rec); return; }
+      await this.ctx.storage.deleteAll();
+      return;
+    }
     const now = Date.now();
     if (now >= r.lastActive + r.cfg.idleMs) { await this.destroy(); return; }
     const out: Outgoing[] = [];

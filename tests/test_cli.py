@@ -322,3 +322,17 @@ def test_setup_describes_the_short_first_conversation():
     assert "Hi, I'm Nota. Guess the hidden word. Each guess gets two numbers: letters in common, then letters in the right spot." in text
     assert "Have more questions? Type guide for the full guide, or type video to watch how to play." in text
     assert "Do not attach" in text
+
+
+def test_docs_never_ask_to_paste_sender_key_or_webhook_url():
+    for name in ("SETUP.md", "PLAYBOOK.md", "GUIDE.md"):
+        text = (ROOT / name).read_text().lower()
+        assert "paste its url" not in text, name
+        assert "paste its webhook url" not in text, name
+        assert "paste them from the routine" not in text, name
+        assert "ask for the key first" not in text, name
+    setup = (ROOT / "SETUP.md").read_text()
+    pb = (ROOT / "PLAYBOOK.md").read_text()
+    assert "ROUTINE_WEBHOOK_SECRET_" in setup and "nota webhook test" in setup
+    assert "ROUTINE_WEBHOOK_SECRET_" in pb and "nota webhook test" in pb
+    assert "board_updated" in pb

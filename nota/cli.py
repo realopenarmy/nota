@@ -181,7 +181,7 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     else:
         images = []
     files = [str(f) for f in (res.get("files") or [])]
-    out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint")}
+    out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint", "_mark_invite_shown")}
     out["command"] = cmd
     if (cmd in ("shared_new", "shared_new_confirm", "shared_join", "join_invite") and out.get("status") in ("shared_created", "shared_joined")
             and not out.get("duplicate")):
@@ -394,10 +394,12 @@ def main(argv=None) -> int:
         out = run("video", "-", None)
     elif a.cmd == "event":
         try:
-            res = shared.event(a.chat, sys.stdin.read() if a.payload == "-" else a.payload)
+            res = shared.event(a.chat, sys.stdin.read() if a.payload == "-" else a.payload, defer_mark=True)
         except shared.ServerError:
             res = {"status": "ignored", "message": "", "renders": [], "error": "server unreachable"}
         out = finish(res, a.chat, "event") if res["status"] != "ignored" else finish({"status": "ignored", "message": "", "renders": []}, a.chat, "event")
+        if res.get("_mark_invite_shown") and out.get("status") != "ignored":
+            shared.mark_invite_shown(res["_mark_invite_shown"])
     elif a.cmd == "webhook":
         if a.action == "set":
             if not a.url:
@@ -405,6 +407,8 @@ def main(argv=None) -> int:
             key = a.key
             if key:
                 key = re.sub(r"^\s*(authorization:\s*)?bearer\s+", "", key, flags=re.I).strip()
+            if not key:
+                key = shared.resolve_webhook_key(a.url.strip(), a.routine_id)
             out = shared.set_webhook(None, a.url.strip(), key, routine_id=a.routine_id)
         elif a.action == "clear":
             out = shared.set_webhook(None, None, None)
