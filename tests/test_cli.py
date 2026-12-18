@@ -251,22 +251,24 @@ def test_player_facing_files_have_no_owner_contact():
 def test_setup_md_covers_first_conversation_and_avoids_a_web_guide_link():
     text = (ROOT / "SETUP.md").read_text()
     assert "nota setup-status" in text
-    assert "Want friends to invite you by your X handle?" in text
+    assert "What's your X handle, so friends can invite you?" in text
     assert "Nota-How-to-Play.pdf" in text
-    assert "Type guide any time to get it again." in text
+    assert "Type guide for the full guide, or type video to watch how to play." in text
+    assert "Type guide any time to get it again." not in text
     assert "another Nota may be using this same folder" in text
     assert "github.com/realopenarmy/nota/blob" not in text
-    assert "report a problem" in text
+    assert "report a problem" in (ROOT / "PLAYBOOK.md").read_text()  # 2026-12-18.2: the hello no longer lists help
     assert "images and then every file in files" in text
     assert "WakeParent" in text
     assert "nota event --chat main" in text
     assert "routine_prompt" in text
     # 2026-12-11.3: the handle is its own step, confirmed before claiming, and gates the start widget
     assert "## 4. Your X handle (its own step)" in text
-    assert "handle_missing" in text and "Skip for now" in text
+    assert "handle_missing" in text and "with exactly two options, \"Yes\" and \"Skip\"" in text and "Skip for now" not in text
     assert "Is your X handle @<handle>?" in text and "Never run `handle set` before the owner confirms".replace("`", "\x60") in text
-    assert "do not show the start widget" in text
-    assert "Last step: what's your X handle, so friends can invite you? Or say skip." in text
+    assert "do not show this widget" in text
+    assert "Play solo" in text and "Play with a friend" in text
+    assert "Hi, I'm Nota. Guess the hidden word." in text
 
 
 def test_guide_has_report_a_problem_example():
@@ -277,7 +279,8 @@ def test_guide_has_report_a_problem_example():
 
 def test_playbook_and_guide_describe_the_handle_reminders():
     pb = (ROOT / "PLAYBOOK.md").read_text()
-    assert "Last step: what's your X handle, so friends can invite you? Or say skip." in pb
+    assert "Next: your X handle." in pb
+    assert "Tap Open a room, then invite @handle." in pb
     assert "handle_nudge" in pb and "handle_missing" in pb
     assert "never with a handle the owner hasn't confirmed" in pb
     assert 'and reply only "Turn alerts are on."' not in pb
@@ -288,3 +291,34 @@ def test_playbook_and_guide_describe_the_handle_reminders():
     assert log.split("## ")[1].startswith(version)
     assert "## 2026-12-11.3" in log and "## 2026-12-11.4" in log
     assert "vote_cancel" in pb and "Keep playing" in pb or "keep playing" in pb
+
+
+# ---------- 2026-12-18.2: shorter setup and invite messages ----------
+
+def test_video_command_sends_the_explainer(tmp_path):
+    assert cli.parse("video") == ("video", None)
+    assert cli.parse("Video!") == ("video", None)
+    assert cli.parse("watch the video") == ("video", None)
+    r = say("v", "@a", "video", 1)
+    assert r["status"] == "video" and r["message"] == "Here's the how-to-play video."
+    assert r["images"] == [] and len(r["files"]) == 1 and r["files"][0].endswith("Nota-explainer.mp4")
+    assert Path(r["files"][0]).is_file()
+
+
+def test_how_do_i_open_a_room_gets_the_short_reply():
+    for q in ("How do I open a room?", "how do i open a room", "How can I make a room?", "how to open a room"):
+        assert cli.parse(q) == ("how_open_room", None), q
+    r = say("h", "@a", "How do I open a room?", 1)
+    assert r["message"] == "Tap Open a room, then invite @handle."
+    assert r["buttons"] == [{"label": "Open a room", "value": "new shared game"}]
+    assert cli.parse("new shared game") == ("shared_new", None)
+
+
+def test_setup_describes_the_short_first_conversation():
+    text = (ROOT / "SETUP.md").read_text()
+    assert "Is your X handle @<handle>?" in text
+    assert "No, it's different" not in text
+    assert "they type a different handle instead of tapping" in text
+    assert "Hi, I'm Nota. Guess the hidden word. Each guess gets two numbers: letters in common, then letters in the right spot." in text
+    assert "Have more questions? Type guide for the full guide, or type video to watch how to play." in text
+    assert "Do not attach" in text

@@ -142,7 +142,7 @@ def invite_checks(server: str, key: str, hooks: "Hooks", ana: "Player", ben: "Pl
     r = ana.say("new shared game 5")
     code = r.get("room")
     rooms.append(code)
-    check("Ana opens a 5-letter room; reply mentions invite @name", r["status"] == "shared_created" and "invite @name" in r["message"], str(r))
+    check("Ana opens a 5-letter room; reply is 'Room <code> is open.' with the Invite a friend button", r["status"] == "shared_created" and r["message"].startswith("Room ") and " is open." in r["message"] and [b["label"] for b in r.get("buttons") or []] == ["Invite a friend"], str(r))
     r = ana.say(f"invite @{bh} @{nobody}")
     check("invite reply: sent + not set up with the code",
           r["status"] == "invited" and f"Invite sent to @{bh}." in r["message"]
@@ -345,7 +345,7 @@ def main() -> int:
     rooms.append(code5)
     check("create says play your first word", r["status"] == "shared_created" and "Play your first word once a friend joins" in r["message"], str(r))
     r = ana.say("table")
-    check("host alone is asked to invite a friend", r["status"] == "waiting_for_friend" and "Waiting for a friend to join" in r["message"] and "invite @name" in r["message"] and code5 in r["message"], str(r))
+    check("host alone is asked to invite a friend", r["status"] == "waiting_for_friend" and "Waiting for a friend to join" in r["message"] and "invite @handle" in r["message"] and code5 in r["message"], str(r))
     r = ben.say(f"join {code5}")
     check("joiner waits for the host's first word", r["status"] == "shared_joined" and "Waiting for Ana to play the first word" in r["message"], str(r))
     r = ben.say("table")

@@ -266,6 +266,19 @@ GUIDE_MESSAGE = "Here's the how-to-play guide."
 GUIDE_MISSING = "The guide isn't on this box. Type rules for a short version."
 
 
+VIDEO_MESSAGE = "Here's the how-to-play video."
+VIDEO_MISSING = "The video isn't on this box. Type guide for the guide."
+
+
+def video() -> dict:
+    """The explainer video, attached as a file (not an image)."""
+    from .paths import HOME
+    mp4 = HOME / "Nota-explainer.mp4"
+    if not mp4.is_file():
+        return {"status": "error", "message": VIDEO_MISSING, "renders": [], "files": []}
+    return {"status": "video", "message": VIDEO_MESSAGE, "renders": [], "files": [str(mp4.resolve())]}
+
+
 def guide() -> dict:
     """The player-facing PDF, attached as a file (not an image)."""
     from .paths import HOME

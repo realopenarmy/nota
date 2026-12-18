@@ -23,6 +23,12 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*join(?:\s+(?:game|room|invite))?\s*[.!]*\s*$", re.I), "join_invite"),
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
     (re.compile(r"^\s*invite\s+(@\w{1,15}(?:(?:\s*,\s*|\s+and\s+|\s+)@\w{1,15}){0,4})\s*[.!]*\s*$", re.I), "invite"),
+    # the "Invite a friend" button (bare "invite" stays a word: it can be a guess)
+    (re.compile(r"^\s*invite\s+a\s+friend\s*[?.!]*\s*$", re.I), "invite_friend"),
+    (re.compile(r"^\s*(?:how\s+(?:do|can)\s+(?:i|we)\s+(?:open|make|create|start)\s+(?:a\s+)?(?:shared\s+)?(?:game\s+)?room"
+                r"|how\s+(?:do|can)\s+(?:i|we)\s+(?:open|make|create)\s+a\s+shared\s+game"
+                r"|how\s+to\s+(?:open|make|create)\s+(?:a\s+)?room)\s*[?.!]*\s*$", re.I), "how_open_room"),
+    (re.compile(r"^\s*(?:video|watch\s+(?:the\s+)?video|show\s+(?:me\s+)?(?:the\s+)?video)\s*[?.!]*\s*$", re.I), "video"),
     (re.compile(r"^\s*(?:invites|my\s+invites)\s*[?.!]*\s*$", re.I), "invites"),
     (re.compile(r"^\s*not\s+now\s*[.!]*\s*$", re.I), "not_now"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
@@ -141,6 +147,8 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return game.help_text()
     if cmd == "guide":
         return game.guide()
+    if cmd == "video":
+        return game.video()
     if cmd in ("bare", "guess"):
         w = word or ""
         if cmd == "bare" and not rules.is_word(w) and w.lower() in CHATTER:
@@ -196,6 +204,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
     if cmd == "guide":
         return finish(game.guide(), chat, "guide")
+    if cmd == "video":
+        return finish(game.video(), chat, "video")
     if cmd == "help":
         return finish(game.help_text(), chat, "help")
     in_room = shared.current_room(chat) is not None
@@ -230,6 +240,12 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         return finish(shared.not_now(chat), chat, cmd)  # the invite card's second button: harmless anywhere
     if cmd == "invite" and not in_room:
         return finish(shared.invite(chat, []), chat, cmd)
+    if cmd == "invite_friend":
+        return finish(shared.invite_a_friend(chat), chat, cmd)
+    if cmd == "how_open_room":
+        if in_room or _solo_active(chat):
+            return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)
+        return finish(shared.how_open_room(), chat, cmd)
     if cmd == "keep" and not in_room:
         return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # nothing to keep outside a room
     if cmd in SHARED_ONLY and not in_room:
@@ -329,6 +345,7 @@ def main(argv=None) -> int:
     sub.add_parser("help")
     sub.add_parser("commands")
     sub.add_parser("guide", help="the how-to-play PDF")
+    sub.add_parser("video", help="the how-to-play video")
     sp = sub.add_parser("say", help="route a raw chat message; status 'ignored' if not a command")
     common(sp)
     sp.add_argument("text")
@@ -373,6 +390,8 @@ def main(argv=None) -> int:
         out = run("help", "-", None)
     elif a.cmd == "guide":
         out = run("guide", "-", None)
+    elif a.cmd == "video":
+        out = run("video", "-", None)
     elif a.cmd == "event":
         try:
             res = shared.event(a.chat, sys.stdin.read() if a.payload == "-" else a.payload)

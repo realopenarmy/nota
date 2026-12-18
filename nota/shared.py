@@ -159,7 +159,7 @@ def show_handle() -> dict:
 # ---------- setup status (first conversation + after an update) ----------
 
 HANDLE_PROMPT = "Want friends to invite you by your X handle? Tell me yours, or say skip."
-HANDLE_LAST_STEP = "Last step: what's your X handle, so friends can invite you? Or say skip."
+HANDLE_LAST_STEP = "Next: your X handle."
 HANDLE_NUDGE = "Friends can't invite you by @handle yet. Tell me your X handle to turn that on."
 HANDLE_NUDGE_EVERY_S = 24 * 3600
 OFFER_STATES = ("pending", "asked", "skipped", "set")
@@ -826,7 +826,7 @@ def _next_round_line(st: dict) -> str:
     if host:
         parts.append(_start_hint(st) if st.get("you") else f"{host} plays a word (or types start) for another round.")
     if code:
-        parts.append(f"Friends can join {code} or invite @name.")
+        parts.append(f"Friends can join {code} or invite @handle.")
     return (" " + " ".join(parts)) if parts else ""
 
 
@@ -875,7 +875,7 @@ def _status_text(st: dict) -> str:
             host_hint = "Play your first word once a friend joins."
         else:
             host_hint = _start_hint(st)
-        return (f"{_lobby_text(st)} Invite with invite @name, or they type join {st['code']}. {host_hint}")
+        return (f"{_lobby_text(st)} Invite with invite @handle, or they type join {st['code']}. {host_hint}")
     return _over_text(st)
 
 
@@ -1068,10 +1068,9 @@ def create(chat: str, player: str, length: int | str | None = None, confirm: boo
     from .game import HELP_HINT
     alert = "" if load_webhook() else " Turn alerts are off — type board to check."
     length_note = f" {n} letters." if n else ""
-    msg = (f"{body['code']} is open.{length_note} Invite with invite @name, or they type join {body['code']}. "
-           f"Play your first word once a friend joins (2–{st['limits']['max_players']} players). "
-           f"Type fast for 2-min turns.{alert} {HELP_HINT}")
-    return _res("shared_created", msg, room=body["code"], fingerprint=_fingerprint(st))
+    msg = f"Room {body['code']} is open.{length_note}{alert}"
+    return _res("shared_created", msg, room=body["code"], fingerprint=_fingerprint(st),
+                question=msg, buttons=invite_friend_button())
 
 
 def join(chat: str, player: str, code_raw: str) -> dict:
@@ -1221,7 +1220,8 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
     s = body["status"]
     me = st["you"]
     if s == "waiting_for_friend":
-        return _res("waiting_for_friend", body.get("message") or f"Waiting for a friend to join: invite @name or share code {st['code']}.",
+        server_msg = (body.get("message") or "").replace("invite @name", "invite @handle")
+        return _res("waiting_for_friend", server_msg or f"Waiting for a friend to join: invite @handle or share code {st['code']}.",
                     fingerprint=_fingerprint(st))
     if s == "waiting_for_host":
         return _res("waiting_for_host", f"Waiting for {st['host']} to start the game.",
@@ -1234,7 +1234,7 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
                 return _res("waiting_for_host", f"Waiting for {st['host']} to start the game.",
                             fingerprint=_fingerprint(st))
             if len(st.get("players") or []) < 2:
-                return _res("waiting_for_friend", f"Waiting for a friend to join: invite @name or share code {st['code']}.",
+                return _res("waiting_for_friend", f"Waiting for a friend to join: invite @handle or share code {st['code']}.",
                             fingerprint=_fingerprint(st))
         if bare and st.get("status") != "over":
             return _res("ignored", "", fingerprint=_fingerprint(st))
@@ -1364,12 +1364,12 @@ def _len_text(n) -> str:
 def invite(chat: str, raw: list[str]) -> dict:
     """Any player in a shared room can invite by X handle, in the lobby or between rounds."""
     if not current_room(chat):
-        return _res("rejected", "Open a room first: type new shared game, then invite @ben.")
+        return no_room_yet()
     mine = load_handle()
     me = [h for h in raw if clean_handle(h) and mine and clean_handle(h) == mine["handle"]]
     handles = [h for h in raw if h not in me]
     if not handles:
-        return _res("rejected", "That's this Nota's own handle. Invite a friend, like invite @ben.")
+        return _res("rejected", "That's your own handle. Invite a friend with invite @handle.")
     proof = {"from_handle": mine["handle"], "owner_key": mine["owner_key"]} if mine else {}
     # Don't invite someone who is already a player in this room (their Nota would only say so, or drop it).
     here: list[str] = []
@@ -1403,7 +1403,7 @@ def invite(chat: str, raw: list[str]) -> dict:
     if s == "game_active":
         return _res("rejected", f"A round is on. Invite when it ends, or send the code {code}.")
     if s in ("bad_handle", "full", "invite_limit"):
-        return _res("rejected", body.get("message", "The server said no."))
+        return _res("rejected", body.get("message", "The server said no.").replace("like invite @ben", "like invite @handle"))
     if s != "invited":
         return _res("rejected", body.get("message", "The server said no."))
     res = body.get("results") or []
@@ -1420,9 +1420,7 @@ def invite(chat: str, raw: list[str]) -> dict:
         parts.append(f"Invite{'s' if len(queued) > 1 else ''} queued for {_join_names(queued)}. "
                      f"They can type invites or join {code}.")
     if rejected:
-        who = f"{rejected[0]}'s Nota alerts look" if len(rejected) == 1 else f"Nota alerts for {_join_names(rejected)} look"
-        parts.append(f"{who} broken, so they didn't get the card. "
-                     f"Send them the code {code} and ask them to type setup status.")
+        parts.append(f"{_join_names(rejected)} didn't get the invite. Send them code {code}.")
     if busy:
         parts.append(f"Couldn't reach {_join_names(busy)}'s Nota just now. Send them the code {code}.")
     if unset:
@@ -1461,6 +1459,33 @@ def invite_card(x: dict, hint: str = "Tap Join game, or type join") -> dict:
 def invite_buttons(room: str) -> list[dict]:
     """The question widget under the card: each value is sent back to Nota as the player's message."""
     return [{"label": "Join game", "value": f"join {room}"}, {"label": "Not now", "value": "not now"}]
+
+
+def no_room_yet() -> dict:
+    """invite (or invite a friend) before a room is open: one line and an Open a room button."""
+    return _res("rejected", "No room yet.", question="No room yet.", buttons=open_room_button())
+
+
+def open_room_button() -> list[dict]:
+    return [{"label": "Open a room", "value": "new shared game"}]
+
+
+def invite_friend_button() -> list[dict]:
+    """The button under a newly opened room. It can't know which friend, so tapping it asks who to invite."""
+    return [{"label": "Invite a friend", "value": "invite a friend"}]
+
+
+def invite_a_friend(chat: str) -> dict:
+    """invite a friend (the room-open button): ask who, briefly."""
+    if not current_room(chat):
+        return no_room_yet()
+    return _res("ask_invite", "Who should I invite? Type invite @handle.")
+
+
+def how_open_room() -> dict:
+    """'How do I open a room?' and the like."""
+    return _res("how_open_room", "Tap Open a room, then invite @handle.",
+                question="Open a room?", buttons=open_room_button())
 
 
 def vote_buttons() -> list[dict]:

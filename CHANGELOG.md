@@ -2,6 +2,18 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-18.2
+
+Nota's first messages and invite replies are shorter, with buttons for the next step.
+
+- **First conversation.** The X handle is asked on one card, "Is your X handle @handle?", with Yes and Skip (a different handle can still be typed). The hello is "Hi, I'm Nota. Guess the hidden word. Each guess gets two numbers: letters in common, then letters in the right spot." with the example board, and ends "Have more questions? Type guide for the full guide, or type video to watch how to play." The 8-page guide and the video are no longer attached automatically. Under the hello: Play solo (`new game`) and Play with a friend (`new shared game`). After "Turn alerts are on." the engine now adds "Next: your X handle." instead of the old handle question.
+- **video.** New `video` command (also "watch the video") sends "Here's the how-to-play video." with `Nota-explainer.mp4`, the 66.5-second explainer with the PLAN / PLATE reasoning, now in the repo (6.4 MB, re-encoded from the 38 MB original).
+- **Invites.** `invite @handle` before a room is open replies "No room yet." with an Open a room button (`new shared game`). "How do I open a room?" replies "Tap Open a room, then invite @handle." with the same button. `new shared game` replies "Room K7P3 is open." with an Invite a friend button; tapping it sends `invite a friend`, and Nota asks "Who should I invite? Type invite @handle." A refused invite wake now says "@handle didn't get the invite. Send them code K7P3." with that friend's handle.
+- **Own handle.** Inviting this Nota's own handle replies "That's your own handle. Invite a friend with invite @handle."
+- **@handle in examples.** Generic examples that said `invite @name` now say `invite @handle` (lobby, between rounds, waiting for a friend).
+- **Guide.** GUIDE.md, README.md and the how-to-play PDF (now 9 pages) describe the new messages, buttons and `video`. The APPLE example stays.
+- **Client only.** The server stays at 2026-12-12.2 (deployed). Local batch only, not pushed.
+
 ## 2026-12-18.1
 
 The guide now shows how repeated letters are scored, with an APPLE example.

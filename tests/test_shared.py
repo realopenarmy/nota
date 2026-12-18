@@ -95,7 +95,9 @@ def test_solo_start_and_leave_are_still_words(fake):
 
 def test_create_saves_membership_and_routes_words(fake):
     r = join_room(fake)
-    assert r["status"] == "shared_created" and "join K7P3" in r["message"] and "Play your first word once a friend joins" in r["message"]
+    assert r["status"] == "shared_created" and r["message"].startswith("Room K7P3 is open.")
+    assert "Invite with" not in r["message"] and "Type help" not in r["message"]
+    assert r["buttons"] == [{"label": "Invite a friend", "value": "invite a friend"}]
     assert shared.current_room("main") == "K7P3"
     fake.replies["guess"] = (200, {"ok": True, "status": "not_your_turn", "turn": "Ben",
                                    "state": state(turn={**state()["turn"], "player": "Ben", "you": False})})
@@ -132,12 +134,12 @@ def test_host_alone_word_asks_for_a_friend(fake):
     lobby = state(status="lobby", turn=None, length=None, rows=[],
                   players=[{"name": "Ana", "color": "#FF573E", "turn": False}])
     fake.replies["guess"] = (200, {"ok": True, "status": "waiting_for_friend",
-                                   "message": "Waiting for a friend to join: invite @name or share code K7P3.",
+                                   "message": "Waiting for a friend to join: invite @handle or share code K7P3.",
                                    "state": lobby})
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": lobby})
     r = say("table")
     assert r["status"] == "waiting_for_friend"
-    assert r["message"] == "Waiting for a friend to join: invite @name or share code K7P3."
+    assert r["message"] == "Waiting for a friend to join: invite @handle or share code K7P3."
     assert say("lol")["status"] == "ignored"
 
 
@@ -394,7 +396,7 @@ def test_event_game_over_uses_server_result(fake):
     assert "Mallory" not in r["message"]
     assert r["renders"][0]["points"] == 1  # old stored 25 is shown as 1
     assert shared.HOST_START in r["message"]
-    assert "Friends can join K7P3 or invite @name." in r["message"]
+    assert "Friends can join K7P3 or invite @handle." in r["message"]
     assert r["renders"][0]["kind"] == "winner"
 
 
@@ -435,13 +437,13 @@ def test_over_text_invites_friends_and_mentions_start_n():
     msg = shared._over_text(st)
     assert msg == ("Vote passed (2 of 2). The word was STONE. "
                    + shared.HOST_START + " "
-                   "Friends can join K7P3 or invite @name.")
+                   "Friends can join K7P3 or invite @handle.")
     last = {"status": "won", "word": "PLANT", "winner": "Ben", "points": 25, "guesses": 7,
             "votes": 0, "players": 2, "round": 1, "endedAt": 1}
     st = state(status="over", turn=None, last=last, host="Ana", code="K7P3")
     msg = shared._over_text(st)
     assert msg.endswith(shared.HOST_START + " "
-                        "Friends can join K7P3 or invite @name.")
+                        "Friends can join K7P3 or invite @handle.")
 
 
 def test_start_n_is_sent_and_out_of_range_is_rejected(fake):
@@ -523,7 +525,8 @@ def test_handle_taken_is_reported_and_not_saved(fake):
 
 def test_invite_outside_a_room_needs_a_room(fake):
     r = say("invite @ben")
-    assert r["status"] == "rejected" and "new shared game" in r["message"]
+    assert r["status"] == "rejected" and r["message"] == "No room yet."
+    assert r["buttons"] == [{"label": "Open a room", "value": "new shared game"}]
     assert fake.calls == []
 
 
@@ -921,15 +924,14 @@ def test_invite_rejected_wake_says_alerts_look_broken(fake):
                                     "state": state(status="lobby", turn=None)})
     r = say("invite @ben @cy")
     assert r["message"] == ("Invite queued for @cy. They can type invites or join K7P3. "
-                            "@ben's Nota alerts look broken, so they didn't get the card. "
-                            "Send them the code K7P3 and ask them to type setup status.")
+                            "@ben didn't get the invite. Send them code K7P3.")
     assert r["queued"] == 1 and r["rejected"] == 1
     fake.replies["invite"] = (200, {"ok": True, "status": "invited", "bad": [],
                                     "results": [{"handle": "ben", "status": "queued", "wake": "rejected"},
                                                 {"handle": "cy", "status": "queued", "wake": "rejected"}],
                                     "state": state(status="lobby", turn=None)})
     r = say("invite @ben @cy")
-    assert r["message"].startswith("Nota alerts for @ben and @cy look broken, so they didn't get the card.")
+    assert r["message"].startswith("@ben and @cy didn't get the invite. Send them code K7P3.")
 
 
 
@@ -1047,8 +1049,7 @@ def test_webhook_set_asks_for_the_handle_as_the_last_step(fake, capsys):
     assert cli.main(["webhook", "set", "--url", "https://hooks.example/x", "--key", "crsr_secret123"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["handle_missing"] is True
-    assert out["message"] == ("Turn alerts are on. Last step: what's your X handle, so friends can invite you? "
-                              "Or say skip.")
+    assert out["message"] == "Turn alerts are on. Next: your X handle."
     assert "crsr_secret123" not in json.dumps(out)
     assert shared.load_setup()["handle_offer"] == "asked"
     assert shared.setup_status()["handle_missing"] is True
@@ -1487,7 +1488,7 @@ def test_lobby_board_tells_host_and_non_host_what_to_do(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
         status="lobby", turn=None, length=None, host="Ana", you="Ana", players=players)})
     r = say("board")
-    assert r["message"] == "K7P3 · 2 players (Ana, Ben). Invite with invite @name, or they type join K7P3. " + HOST_LINE
+    assert r["message"] == "K7P3 · 2 players (Ana, Ben). Invite with invite @handle, or they type join K7P3. " + HOST_LINE
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(
         status="lobby", turn=None, length=None, host="Ana", you="Ben", players=players)})
     assert say("board")["message"].endswith("Waiting for Ana to start the game.")
@@ -1501,8 +1502,8 @@ def test_between_rounds_text_and_images_say_what_to_do(fake):
             "players": 2, "round": 1, "endedAt": 1}
     host = state(status="over", turn=None, last=last, host="Ana", you="Ana")
     guest = state(status="over", turn=None, last=last, host="Ana", you="Ben")
-    assert shared._over_text(host).endswith(HOST_LINE + " Friends can join K7P3 or invite @name.")
-    assert shared._over_text(guest).endswith("Waiting for Ana to start the game. Friends can join K7P3 or invite @name.")
+    assert shared._over_text(host).endswith(HOST_LINE + " Friends can join K7P3 or invite @handle.")
+    assert shared._over_text(guest).endswith("Waiting for Ana to start the game. Friends can join K7P3 or invite @handle.")
     assert shared._over_renders(host)[0]["hint"] == HOST_LINE.rstrip(".")
     assert shared._over_renders(guest)[0]["hint"] == "Waiting for Ana to start the game"
     cancelled = dict(last, status="cancelled", votes=2)
@@ -1743,3 +1744,25 @@ def test_shared_scores_show_points_equal_to_wins_even_from_an_older_server(fake)
 def test_rules_and_help_say_one_point_per_win(fake):
     assert "1 point" in game.RULES_TEXT and "per letter" not in game.RULES_TEXT
     assert "1 point" in shared.SHARED_RULES and "per letter" not in shared.SHARED_RULES
+
+
+# ---------- 2026-12-18.2: shorter invite messages and buttons ----------
+
+def test_invite_a_friend_button_asks_who(fake):
+    assert cli.parse("invite a friend") == ("invite_friend", None)
+    assert cli.parse("invite") == ("bare", "invite")  # bare invite stays a word
+    r = say("invite a friend")
+    assert r["message"] == "No room yet." and r["buttons"] == [{"label": "Open a room", "value": "new shared game"}]
+    join_room(fake)
+    r = say("invite a friend")
+    assert r["status"] == "ask_invite" and r["message"] == "Who should I invite? Type invite @handle."
+    assert not r.get("buttons")
+
+
+def test_inviting_own_handle_says_so(fake):
+    fake.replies["claim"] = claim_ok
+    shared.set_handle("@ana")
+    join_room(fake)
+    r = say("invite @ana")
+    assert r["status"] == "rejected"
+    assert r["message"] == "That's your own handle. Invite a friend with invite @handle."

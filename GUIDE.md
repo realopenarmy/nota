@@ -62,6 +62,13 @@ Get the how-to-play guide as a PDF you can keep. `how to play` does the same.
 You: `guide`  
 Nota: Here's the how-to-play guide.
 
+`video`
+
+Watch the short how-to-play video. Nota sends it only when you ask.
+
+You: `video`  
+Nota: Here's the how-to-play video.
+
 `help`
 
 Quick tips and the command list. Also `?` or `commands`. Works any time, including mid-game; it never uses a turn.
@@ -140,20 +147,22 @@ Each friend plays from their own Nota, and everyone sees the same board.
 You get a room code. Invite friends with `invite @handle`, or text them the code. The word length is random until you set one.
 
 You: `new shared game`  
-Nota: K7P3 is open. Invite with invite @name, or they type join K7P3. Play your first word once a friend joins (2–8 players). Type fast for 2-min turns. Type help for commands.
+Nota: Room K7P3 is open.
+
+Under it is an **Invite a friend** button. Tap it and Nota asks "Who should I invite? Type invite @handle." Then type the friend's handle, like `invite @handle`. If you type `invite @handle` before a room is open, Nota says "No room yet." with an **Open a room** button.
 
 `new shared game 5`
 
 Same, and the room's words will be 5 letters (any length from 3 to 10). The reply is the same, plus "5 letters."
 
-`invite @ben`
+`invite @handle`
 
-Invite a friend by their X handle, with no code to pass around. Anyone in the room can invite, before the first round or between rounds; list up to 5 handles at once (`invite @ben @cy`). Their Nota tells them right away. If a friend hasn't turned on invites, Nota says so and gives you the code to send instead; if they have Nota, they can tell it their X handle to turn invites on.
+Invite a friend by their X handle, with no code to pass around. Anyone in the room can invite, before the first round or between rounds; list up to 5 handles at once (`invite @handle @handle`). If you type your own handle, Nota says "That's your own handle. Invite a friend with invite @handle." Their Nota tells them right away. If a friend hasn't turned on invites, Nota says so and gives you the code to send instead; if they have Nota, they can tell it their X handle to turn invites on.
 
 You: `invite @ben @cy`  
 Nota: Invite sent to @ben. @cy hasn't turned on invites by handle yet (their Nota may not have their X handle). Send them the code K7P3. If they have Nota, they can tell it their X handle.
 
-If the friend is already in your room, nothing is sent and Nota says "@ben is already in K7P3 with you." Then, in the lobby or between rounds, it adds how to start (the host gets "Type start to begin the game…", anyone else "Waiting for @host to start the game."); during a round it adds "Type board to see it." If a friend's Nota doesn't answer within a few seconds, the invite still waits for them: "Invite queued for @ben. They can type invites or join K7P3." If their Nota refused the wake, its turn alerts are broken and the card can't reach them: "@cy's Nota alerts look broken, so they didn't get the card. Send them the code K7P3 and ask them to type setup status."
+If the friend is already in your room, nothing is sent and Nota says "@ben is already in K7P3 with you." Then, in the lobby or between rounds, it adds how to start (the host gets "Type start to begin the game…", anyone else "Waiting for @host to start the game."); during a round it adds "Type board to see it." If a friend's Nota doesn't answer within a few seconds, the invite still waits for them: "Invite queued for @ben. They can type invites or join K7P3." If their Nota refused the wake, the card can't reach them: "@cy didn't get the invite. Send them code K7P3."
 
 `join`
 
@@ -177,7 +186,7 @@ See the invites waiting for you. Each one lasts 24 hours, or until its room clos
 You: `invites`  
 Nota: Invites waiting: 1. @ana · room K7P3 · 5 letters · 23h left. Type join to play.
 
-Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @name or share code K7P3." If a friend types a word first: "Waiting for Ana to start the game."
+Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @handle or share code K7P3." If a friend types a word first: "Waiting for Ana to start the game."
 
 You: `crane`  
 Nota: Everyone's in · K7P3 · round 1 · 5 letters. Ana calls CRANE: 1–0. Not it. Your turn, Ben (5:00). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
@@ -214,7 +223,7 @@ Nota: You left K7P3. Type new game or new shared game.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
 - **Timer.** Each turn is 5 minutes by default, then a "1 min left" note; after 6 minutes the turn is skipped. Type `fast` in the lobby, or `start 5 fast`, for 2-minute turns. Later rounds keep that speed until the host types `normal`. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** If your Nota's owner turned on turn alerts, Nota tells you when it's your turn. Otherwise type `board` now and then. No alerts or invite cards arriving? Your Nota's owner types `setup status`: Nota sends a quiet test ping to its alert link and says whether it works, and offers to fix it if it's broken. Nota also notices on its own when its alerts start failing and repairs them (or asks first if the owner paused them).
-- **Ending a round.** First right call wins 1 point. Mid-round, `vote cancel` (or `cancel`) ends the round when more than half of the players vote. The other players' Notas are told right away ("@x wants to cancel the game (1 of 2 votes). Type vote cancel to agree, or keep playing to clear the vote.", with Cancel the game / Keep playing buttons), and everyone gets the result when it passes. Tapping **Keep playing** (or typing `keep playing`) clears the cancel votes for the round and tells the others ("@y wants to keep playing. The cancel vote was cleared."), so a later `vote cancel` starts from zero. If you repeat your own `vote cancel` while it is still pending, the players who haven't voted are reminded (at most once a minute). Your own reply tells you that you can type `leave` to quit right away (in a 2-player game that ends it; with 3 or more only you drop out); with only one player left, it ends at once and closes the room. Then, for example: "Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word. Friends can join K7P3 or invite @name." (the host sees this; everyone else sees "Waiting for Ana to start the game.") The room keeps its own scores.
+- **Ending a round.** First right call wins 1 point. Mid-round, `vote cancel` (or `cancel`) ends the round when more than half of the players vote. The other players' Notas are told right away ("@x wants to cancel the game (1 of 2 votes). Type vote cancel to agree, or keep playing to clear the vote.", with Cancel the game / Keep playing buttons), and everyone gets the result when it passes. Tapping **Keep playing** (or typing `keep playing`) clears the cancel votes for the round and tells the others ("@y wants to keep playing. The cancel vote was cleared."), so a later `vote cancel` starts from zero. If you repeat your own `vote cancel` while it is still pending, the players who haven't voted are reminded (at most once a minute). Your own reply tells you that you can type `leave` to quit right away (in a 2-player game that ends it; with 3 or more only you drop out); with only one player left, it ends at once and closes the room. Then, for example: "Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word. Friends can join K7P3 or invite @handle." (the host sees this; everyone else sees "Waiting for Ana to start the game.") The room keeps its own scores.
 - **Closing a room.** In the lobby or after a round, the host types `vote cancel` (or `cancel`) to close the room for everyone. Anyone else who types it just leaves. Nota says "Room K7P3 is closed. Type new game or new shared game."
 - **Invites.** To get invites, your Nota's owner tells Nota their X handle once and asks it to turn on invites. If you haven't given Nota your handle yet, it reminds you at most once a day when you start or join a shared game; say your handle (or "skip") and it stops. Invites go only to the Nota that registered that handle; a room can send up to 10 invites an hour.
 - **A new room while you're in one.** In the lobby or between rounds, `new shared game` asks "You're in K7P3, between rounds. Close it and open a new room?" Say yes and the host closes the room for everyone (anyone else just leaves it), then a new room opens. During a round Nota still says to type `leave` first. If a friend invites you to the room you're already in, Nota says "You're already in K7P3 with @ana. Type board to see it."
@@ -248,4 +257,4 @@ By playing you agree to `TERMS.md`. © Nota, all rights reserved.
 
 **Names in a shared room.** A player whose Nota holds a claimed X handle shows as @handle on the board, in turn messages and in votes and results. If you claim your handle after you've joined, your Nota renames you in the room the next time you use it. Without a handle you show under your chat's own name.
 
-**Direct invites.** During setup Nota asks for your X handle as its own step (right after it saves the turn-alert key). If it can see your own X account it asks you to confirm the handle ("Is your X handle @x? Yes / No, it's different / Skip for now"); otherwise it asks you to type it. Nota never claims a handle you haven't confirmed. You can also tell it your handle any time (it runs `nota handle set @yourhandle`). Until a handle is saved or you skip, `setup status` shows invites as not on and Nota adds a one-line reminder (at most once a day) when you open or join a shared game. From then on, friends in a shared room can type `invite @yourhandle`, and the same turn-alert routine wakes your Nota to tell you. If the wake doesn't arrive, the invite is still stored: type `invites` or `join` (or `join CODE`). Opt-in only: the first Nota to claim a handle keeps it, and only that Nota (it holds a private key) can change it, read its invites or release it (`nota handle clear`). The server doesn't check X itself, so claim yours before someone else does. A handle whose alerts keep failing is released automatically, but only after at least 3 refused wakes (HTTP 401, 403, 404 or 410) spread over at least 7 days, with no successful wake in between and no sign of life from your Nota in that time. Then invites to it get "hasn't turned on invites by handle yet" and the code. If your Nota still holds its key, the next time you use it, it claims the handle again (if it's still free) and tells you. The server stores the handle, a hash of the key, your webhook, and pending invites (up to 24 hours).
+**Direct invites.** During setup Nota asks for your X handle as its own step (right after it saves the turn-alert key). If it can see your own X account it asks you to confirm the handle ("Is your X handle @handle?" with Yes / Skip; if it's different, just type the right handle); otherwise it asks you to type it. Nota never claims a handle you haven't confirmed. You can also tell it your handle any time (it runs `nota handle set @yourhandle`). Until a handle is saved or you skip, `setup status` shows invites as not on and Nota adds a one-line reminder (at most once a day) when you open or join a shared game. From then on, friends in a shared room can type `invite @yourhandle`, and the same turn-alert routine wakes your Nota to tell you. If the wake doesn't arrive, the invite is still stored: type `invites` or `join` (or `join CODE`). Opt-in only: the first Nota to claim a handle keeps it, and only that Nota (it holds a private key) can change it, read its invites or release it (`nota handle clear`). The server doesn't check X itself, so claim yours before someone else does. A handle whose alerts keep failing is released automatically, but only after at least 3 refused wakes (HTTP 401, 403, 404 or 410) spread over at least 7 days, with no successful wake in between and no sign of life from your Nota in that time. Then invites to it get "hasn't turned on invites by handle yet" and the code. If your Nota still holds its key, the next time you use it, it claims the handle again (if it's still free) and tells you. The server stores the handle, a hash of the key, your webhook, and pending invites (up to 24 hours).

@@ -4,7 +4,7 @@ A multiplayer hidden-word game played in a chat. Nota hides a real English word 
 
 Copyright (c) 2026 RealOpenArmy. All rights reserved. Source-available, **non-commercial** license: see `LICENSE`, `TERMS.md` and `NOTICE.md`. "Nota", the logo and the art are not licensed for other products.
 
-- `GUIDE.md`: how to play. In chat, type `guide` (or `how to play`) for the PDF (`Nota-How-to-Play.pdf`).
+- `GUIDE.md`: how to play. In chat, type `guide` (or `how to play`) for the PDF (`Nota-How-to-Play.pdf`), or `video` for the explainer video (`Nota-explainer.mp4`).
 - `SETUP.md`: first-conversation steps for a new Nota (the getting-started skill just installs the repo and follows this file).
 - `PLAYBOOK.md`: how the bot runs games (operating manual, kept short).
 - `CHANGELOG.md`, `VERSION`.
@@ -36,6 +36,7 @@ Every command prints one JSON line:
 | `nota scores --chat C` | Leaderboard. |
 | `nota rules` / `nota help` | Rules text. |
 | `nota guide` | The how-to-play PDF (`files`). |
+| `nota video` | The explainer video (`Nota-explainer.mp4`, in `files`). |
 | `nota setup-status [--handle-offer asked|skipped] [--no-ping]` | Whether the turn-alert webhook and invite handle are set (never the keys), the playbook version, `ask_handle` / `handle_prompt` when the owner should be offered invites, and `handle_missing` (`true` whenever no handle is saved and the offer isn't `skipped`, even after it was `asked`). `--handle-offer` records that they were asked, or said skip. With a webhook saved, it also asks the server to ping the hook it has for this Nota (the handle's, else a room's): `webhook_ok` is `true` (2xx), `false` (refused, broken or missing; `webhook_hint` says what to do) or `null` (no answer yet, or nothing to check), with `webhook_check`, `webhook_http` and `webhook_checked_via`. Also `alerts_broken` (the server flagged this Nota's hook, or the ping was refused) and `handle_notice` (the handle was auto-released; see below). The first ping waits up to about 4 s; the server reuses the answer (30 min after a 2xx, 2 min otherwise), so repeat calls are quick and don't wake the routine again. `--no-ping` skips it. |
 | `nota event --chat C '<webhook JSON>'` (or `-` for stdin) | Handle a shared-game turn alert. Re-reads the room from the server and returns the message to post, or `ignored` (stale, duplicate, another room, not in a room). |
 | `nota handle set @x` / `show` / `clear` | Opt in to direct invites: claim the owner's X handle on the server for this Nota. A random owner key is made on first use and kept in `state/shared/handle.json` (mode 600); the server stores only its hash, so the first claim wins and only this Nota can update it (e.g. a new webhook), read its invites or release it. `show` never prints the key. |
@@ -51,9 +52,10 @@ Every command prints one JSON line:
 
 What `say` does with a message:
 
-- `new game` (or `new game 5`, 3 to 10 letters), `vote cancel`, `board`, `scores`, `rules`, `help`, `guide` (or `how to play`): that command. `guide` attaches `Nota-How-to-Play.pdf` in `files` (not `images`). After a win or cancel nothing restarts by itself; type `new game`.
+- `new game` (or `new game 5`, 3 to 10 letters), `vote cancel`, `board`, `scores`, `rules`, `help`, `guide` (or `how to play`): that command. `guide` attaches `Nota-How-to-Play.pdf` in `files` (not `images`). `video` attaches `Nota-explainer.mp4` in `files`. After a win or cancel nothing restarts by itself; type `new game`.
 - `new shared game` (or `shared game`), `join CODE`, and, inside a shared room, `start` (or `start 5`) and `leave`. Outside a room `start` and `leave` are ordinary words, as before.
-- `invite @ben` (up to 5 handles, each with `@`; any player, in the lobby or between rounds), `invites` (pending invites to this Nota's handle, with the inviter's @handle and hours left), `not now` (the invite card's second button: the invite stays pending; quiet when none is waiting), and plain `join` (accepts the newest invite; with no invite waiting it is still a guess during a solo game, and inside a room it stays a word).
+- `invite @handle` (up to 5 handles, each with `@`; any player, in the lobby or between rounds), `invites` (pending invites to this Nota's handle, with the inviter's @handle and hours left), `not now` (the invite card's second button: the invite stays pending; quiet when none is waiting), and plain `join` (accepts the newest invite; with no invite waiting it is still a guess during a solo game, and inside a room it stays a word).
+- Shorter messages (2026-12-18.2): `new shared game` replies "Room K7P3 is open." with `question` and `buttons` ["Invite a friend" = `invite a friend`]; `invite a friend` replies "Who should I invite? Type invite @handle."; `invite @handle` (or `invite a friend`) before a room is open replies "No room yet." with `buttons` ["Open a room" = `new shared game`]; "How do I open a room?" (and similar) replies "Tap Open a room, then invite @handle." with the same button; inviting this Nota's own handle replies "That's your own handle. Invite a friend with invite @handle."; a refused invite wake replies "@handle didn't get the invite. Send them code K7P3." with that friend's handle. The bot shows `buttons` as a question widget, like the invite card's.
 - While the chat is in a shared room, words, `vote cancel` (or `cancel`), `board`, `scores` and `rules` go to the room on the server; the solo game state is not touched. In the lobby or after a round, the host's `vote cancel` closes the room; anyone else just leaves. Mid-round with one player, cancel closes the room at once; with two or more, majority voting is unchanged.
 - One word, with or without trailing `.!?,`: a guess. An old `probe` or `call` prefix before the word is still accepted.
 - Anything else, or a lone word when no game is running, or lone chatter that is not a word (`lol`, `hahaha`): `ignored`.
