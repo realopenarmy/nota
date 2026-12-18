@@ -1862,3 +1862,50 @@ def test_board_updated_event_sends_board_with_last_move_and_next_turn(fake):
     ev3 = {"nota_event": {"v": 1, "id": "K7P3-bu-3", "type": "board_updated", "room": "K7P3"}}
     r3 = shared.event("main", json.dumps(ev3))
     assert r3["status"] == "ignored" and r3.get("stale") is True
+
+
+def _shown_reports(fake):
+    return [body for path, body in fake.calls if path.endswith("/shown")]
+
+
+def test_shown_report_sent_only_after_invite_card_renders(fake, monkeypatch, capsys):
+    with_handle(fake, [inv()])
+    body = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
+    from nota import render as render_mod
+    real_render = render_mod.render
+    monkeypatch.setattr(render_mod, "render", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        cli.main(["event", "--chat", "main", json.dumps(body)])
+    assert _shown_reports(fake) == []  # card failed: server keeps retrying
+
+    monkeypatch.setattr(render_mod, "render", real_render)
+    cli.main(["event", "--chat", "main", json.dumps(body)])
+    capsys.readouterr()
+    reports = _shown_reports(fake)
+    assert len(reports) == 1 and reports[0]["ids"] == [inv()["id"]]
+    assert reports[0]["owner_key"] == shared.load_handle()["owner_key"]
+
+    cli.main(["event", "--chat", "main", json.dumps(body)])  # repeat after shown: ignored, nothing new
+    assert json.loads(capsys.readouterr().out)["status"] == "ignored"
+
+
+def test_typing_invites_marks_listed_invites_shown_but_internal_list_requests_do_not(fake, capsys):
+    with_handle(fake, [inv()])
+    shared.not_now("main")  # internal list request: not shown
+    assert _shown_reports(fake) == []
+    r = say("invites")
+    assert r["status"] == "invites" and "_listed_invite_ids" not in r
+    reports = _shown_reports(fake)
+    assert len(reports) == 1 and reports[0]["ids"] == [inv()["id"]]
+    assert inv()["id"] in (shared.load_handle().get("shown") or [])
+    body = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
+    assert shared.event("main", json.dumps(body))["status"] == "ignored"  # already listed to the player
+
+
+def test_failed_shown_report_does_not_break_the_invite(fake, capsys):
+    with_handle(fake, [inv()])
+    fake.replies["shown"] = (404, {"ok": False, "status": "not_found"})  # older server
+    body = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
+    cli.main(["event", "--chat", "main", json.dumps(body)])
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "invited" and len(out["images"]) == 1

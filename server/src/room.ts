@@ -858,12 +858,17 @@ export class Room extends DurableObject<Env> {
     if ("http" in rec) return rec;
     const now = Date.now();
     const invites = rec.invites.filter((x) => x.exp > now);
-    const hadRetries = !!(rec.inviteRetries && Object.keys(rec.inviteRetries).length);
-    if (invites.length !== rec.invites.length || hadRetries) {
+    // Listing invites does NOT stop retries: the caller (e.g. `nota event`) asks for the list before it
+    // draws the invite card. Retries stop only when the recipient's Nota reports the invite shown
+    // (handleInviteShown), or when the invite is joined/dismissed or expires.
+    const retries = pruneInviteRetries(rec.inviteRetries, invites, now); // expired invites: no more retries
+    const retriesChanged = Object.keys(retries).length !== Object.keys(rec.inviteRetries ?? {}).length;
+    if (invites.length !== rec.invites.length || retriesChanged) {
       const next: HandleRec = { ...rec, invites };
-      delete next.inviteRetries;
+      if (Object.keys(retries).length) next.inviteRetries = retries;
+      else delete next.inviteRetries;
       await this.ctx.storage.put("handle", next);
-      if (hadRetries) await this.ctx.storage.deleteAlarm();
+      if (retriesChanged) await this.syncHandleAlarm(next.inviteRetries);
     }
     return { http: 200, body: { ok: true, status: "invites", handle: rec.handle, invites: [...invites].reverse(), now, ...Room.handleFlag(rec) } };
   }
@@ -880,6 +885,24 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put("handle", next);
     await this.syncHandleAlarm(next.inviteRetries);
     return { http: 200, body: { ok: true, status: "dismissed", left: invites.length, ...Room.handleFlag(rec) } };
+  }
+
+  /** The recipient's Nota reports that an invite was shown (card prepared, or listed by `invites`).
+   * Stops that invite's automatic retries. Owner key required. The invite itself stays pending. */
+  async handleInviteShown(key: unknown, ids: unknown): Promise<Reply> {
+    const rec = await this.hauth(key);
+    if ("http" in rec) return rec;
+    const list = (Array.isArray(ids) ? ids : [ids]).filter((x) => typeof x === "string" && x).map((x) => String(x).slice(0, 80));
+    const now = Date.now();
+    const invites = rec.invites.filter((x) => x.exp > now);
+    const retries = pruneInviteRetries(rec.inviteRetries, invites, now);
+    for (const id of list) delete retries[id];
+    const next: HandleRec = { ...rec, invites };
+    if (Object.keys(retries).length) next.inviteRetries = retries;
+    else delete next.inviteRetries;
+    await this.ctx.storage.put("handle", next);
+    await this.syncHandleAlarm(next.inviteRetries);
+    return { http: 200, body: { ok: true, status: "invite_shown", ...Room.handleFlag(rec) } };
   }
 
   /** Called by a room: does this owner key hold this handle? (No details either way.) */

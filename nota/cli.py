@@ -181,7 +181,7 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     else:
         images = []
     files = [str(f) for f in (res.get("files") or [])]
-    out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint", "_mark_invite_shown")}
+    out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint", "_mark_invite_shown", "_listed_invite_ids")}
     out["command"] = cmd
     if (cmd in ("shared_new", "shared_new_confirm", "shared_join", "join_invite") and out.get("status") in ("shared_created", "shared_joined")
             and not out.get("duplicate")):
@@ -235,7 +235,10 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         except shared.ServerError:
             res = {"status": "error", "renders": [],
                    "message": "Couldn't reach the Nota server. Try again in a moment."}
-        return finish(res, chat, cmd)
+        out = finish(res, chat, cmd)
+        if res.get("_listed_invite_ids") and out.get("status") == "invites":
+            shared.mark_listed_invites_shown(res["_listed_invite_ids"])
+        return out
     if cmd == "not_now":
         return finish(shared.not_now(chat), chat, cmd)  # the invite card's second button: harmless anywhere
     if cmd == "invite" and not in_room:

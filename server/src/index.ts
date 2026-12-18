@@ -65,7 +65,7 @@ export default {
     if (!body) return json({ ok: false, status: "bad_request", message: "Send a small JSON object." }, 400);
     const test = isTest(req, env);
 
-    // POST /handles/<handle>/{claim,release,invites,dismiss,ping}: a Nota's own handle record (owner key required)
+    // POST /handles/<handle>/{claim,release,invites,dismiss,shown,ping}: a Nota's own handle record (owner key required)
     if (parts[0] === "handles") {
       const handle = normalizeHandle(parts[1] ?? "");
       if (!handle || parts.length !== 3) return json({ ok: false, status: "bad_handle", message: "X handles are 1 to 15 letters, digits or _." }, 400);
@@ -77,6 +77,7 @@ export default {
         case "release": return reply(await hs.handleRelease(body.owner_key));
         case "invites": return reply(await hs.handleInvites(body.owner_key));
         case "dismiss": return reply(await hs.handleDismiss(body.owner_key, body.room));
+        case "shown": return reply(await hs.handleInviteShown(body.owner_key, body.ids ?? body.id));
         case "ping":
           if (!test && (await limited(env, req, "ping"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);
           return reply(await hs.handlePing(body.owner_key));

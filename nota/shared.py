@@ -1584,7 +1584,9 @@ def invites(chat: str) -> dict:
     lines = [f"{i}. {inviter(x)} · room {x['room']} · {_len_text(x.get('length'))} · "
              f"{_hours_left(x, now)}h left" for i, x in enumerate(inv, 1)]
     tail = f"Type join for the newest, or join {inv[-1]['room']}." if len(inv) > 1 else "Type join to play."
-    return _res("invites", "Invites waiting:\n" + "\n".join(lines) + "\n" + tail)
+    res = _res("invites", "Invites waiting:\n" + "\n".join(lines) + "\n" + tail)
+    res["_listed_invite_ids"] = [str(x["id"]) for x in inv if x.get("id")]
+    return res
 
 
 def join_invite(chat: str, player: str) -> dict:
@@ -1619,8 +1621,21 @@ def _in_room_invite(chat: str, x: dict) -> dict:
                 room=x["room"], buttons=[])
 
 
+def _report_invites_shown(d: dict, ids: list[str]) -> None:
+    """Tell the server these invites were shown, so it stops resending them. Best effort: if it fails,
+    the server keeps retrying and this Nota ignores the repeats because they are in its local shown list."""
+    ids = [i for i in ids if i]
+    if not ids:
+        return
+    try:
+        call(f"/handles/{d['handle']}/shown", {"owner_key": d["owner_key"], "ids": ids}, server=d.get("server"))
+    except ServerError:
+        pass
+
+
 def mark_invite_shown(invite_id: str) -> None:
-    """Record that an invite was actually shown so repeated deliveries for the same id are ignored."""
+    """Record that an invite was actually shown so repeated deliveries for the same id are ignored,
+    and report it to the server so the automatic resends stop."""
     d = load_handle()
     if not d or not invite_id:
         return
@@ -1630,6 +1645,22 @@ def mark_invite_shown(invite_id: str) -> None:
         shown.append(key)
         del shown[:-SEEN_EVENTS]
         _save_handle(d)
+    _report_invites_shown(d, [key])
+
+
+def mark_listed_invites_shown(ids: list[str]) -> None:
+    """Typing invites listed these pending invites: treat them as shown (locally and on the server)."""
+    d = load_handle()
+    if not d:
+        return
+    shown = d.setdefault("shown", [])
+    keys = [str(i)[:80] for i in ids if i]
+    for key in keys:
+        if key not in shown:
+            shown.append(key)
+    del shown[:-SEEN_EVENTS]
+    _save_handle(d)
+    _report_invites_shown(d, keys)
 
 
 def _invite_event(chat: str, ev: dict, defer_mark: bool = False) -> dict:

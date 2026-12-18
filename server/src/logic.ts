@@ -417,7 +417,7 @@ export function migrateName(r: NameBearing, from: string, to: string): void {
   if (r.last?.winner === from) r.last.winner = to;
 }
 
-/** Automatic invite retry schedule: if the recipient's Nota hasn't asked for its invites within ~1 min,
+/** Automatic invite retry schedule: if the recipient's Nota hasn't reported the invite as shown within ~1 min,
  * resend the same invite to its turn-alert routine with increasing gaps (1m, +2m, +5m = 3 retries). */
 export const INVITE_RETRY_DELAYS_MS = [60_000, 120_000, 300_000] as const;
 
