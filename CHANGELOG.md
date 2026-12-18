@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-18.1
+
+The guide now shows how repeated letters are scored, with an APPLE example.
+
+- **Repeated letters in the guide.** After the PLANET examples, GUIDE.md and the how-to-play PDF add a short APPLE example: POP 2–1, PUPPY 2–1, PALE 4–0 and PULP 3–0, plus a note that a guess longer than the hidden word (like PROMPT on a 5-letter board) is turned down. Scoring itself is unchanged.
+- **Explainer video.** The how-to-play video now spells out the reasoning from PLAN 4–4 and PLATE 5–4 to PLANET (kept outside the repo).
+- **Client only.** No game or server change; the server stays at 2026-12-12.2 (deployed).
+
 ## 2026-12-12.3
 
 The board picture now shows every guess: tiles shrink, then a second column opens, then the oldest guesses become text lines.

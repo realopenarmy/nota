@@ -114,6 +114,15 @@ With the secret **PLANET**:
 - `PLATE` **5–4**
 - `CANE` **3–0**
 
+Repeated letters, with the secret **APPLE** (it has two P's):
+
+- `POP` **2–1** — APPLE has two P's, so both of POP's P's count. The second P is in slot 3, the same slot as one of APPLE's P's
+- `PUPPY` **2–1** — PUPPY has three P's, but APPLE only has two, so only two count
+- `PALE` **4–0** — P, A, L, E shared, none in place
+- `PULP` **3–0** — both of PULP's P's count because APPLE has two, and the L counts too. None are in place: APPLE's P's are in slots 2 and 3 and its L is in slot 4
+
+A guess longer than the hidden word, like `PROMPT` on a 5-letter board, is turned down and isn't counted as a guess.
+
 ## Winning
 
 The first player to call the word wins **1 point**, whatever the length of the word. Wins add up on the leaderboard, which ranks by wins (points = wins). Nota then posts the winner card with the word and waits: it does not start another game by itself. Type `new game` (or `new game 5`) when you're ready. If you type a word in the meantime, Nota just reminds you to type `new game`.

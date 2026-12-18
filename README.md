@@ -67,6 +67,7 @@ Extra fields: `a`, `b` (clue), `length`, `word` + `winner` + `points` (on `won`)
 ## Rules implemented
 
 - Clue: A = multiset intersection of letters; B = same letter, same slot from the left.
+- Repeated letters count once per copy in both words (GUIDE.md shows it with the secret APPLE: POP 2–1, PUPPY 2–1, PALE 4–0, PULP 3–0). A guess longer than the hidden word is rejected.
 - Guess: any word in `data/words_valid.txt`, 1..length letters. A repeat of an already-tried word returns its clue without a new row. A full-length word is a call.
 - Solo: calls are free and unlimited, wrong ones just show their clue; no cap on guesses. Shared rooms: one guess per turn. Every accepted guess that doesn't win, a clue or a call, passes the turn (rejected words and repeats don't). Points never depend on how many guesses were made or on the word's length.
 - Score (winner only): 1 point per win, whatever the length (was 3 per letter + 10). The leaderboard ranks by wins and shows points = wins, so scores saved under the old rule don't linger.
