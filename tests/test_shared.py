@@ -1809,13 +1809,15 @@ def test_invited_event_not_dropped_for_legacy_seen_and_marks_shown_only_after_re
     body = {"context": "x", "nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv()}}
     # If rendering fails before output, the invite must NOT be marked shown
     from nota import render as render_mod
+    real_render = render_mod.render
     monkeypatch.setattr(render_mod, "render", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(RuntimeError):
         cli.main(["event", "--chat", "main", json.dumps(body)])
     assert inv()["id"] not in (shared.load_handle().get("shown") or [])
 
-    # Once rendering succeeds, the invite is returned AND marked shown, so a repeat is ignored
-    monkeypatch.undo()
+    # Once rendering succeeds, the invite is returned AND marked shown, so a repeat is ignored.
+    # Restore only the renderer: monkeypatch.undo() would also drop the fake server and the isolated state dir.
+    monkeypatch.setattr(render_mod, "render", real_render)
     cli.main(["event", "--chat", "main", json.dumps(body)])
     first = json.loads(capsys.readouterr().out)
     assert first["status"] == "invited" and len(first["images"]) == 1
