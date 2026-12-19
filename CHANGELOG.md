@@ -2,6 +2,19 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-19.1
+
+Boards are smaller and easier to read on a phone, with an optional dark mode, plain-English commands, a one-tap Rematch button, and a lighter shared-game server.
+
+- **Smaller board pictures.** Boards are laid out on the same 1920 px grid but saved 1080 px wide (JPEG quality 88), so the files are about 4 times smaller (roughly 190 KB instead of 740 KB) and load faster on phones. The layout is unchanged.
+- **Easier to read on a phone.** The footer hint grew from 22 px to 38 px, and the compact text lines that older guesses become on very long boards grew from 34 px to 48 px. Empty boards now grow so the "No guesses yet" explainer no longer runs into the footer.
+- **Dark mode (optional, off by default).** Each player can type `dark mode` for a dark board and `light mode` to go back to the light paper board. The choice is saved per chat and applies to that chat's solo and shared boards, winner and cancelled pictures; other players in the room are not affected. Bare `dark` or `light` switches it too, except during an active round of that word's length (4 letters for `dark`, 5 for `light`), where it is played as a guess; `dark mode` and `light mode` always switch it.
+- **Plain words work too.** `quit room`, `exit room`, `close room` and `cancel invite` mean `leave`. `new multiplayer game` / `start multiplayer game` mean `new shared game`. `start new game` asks "Solo, or with a friend?" with **Play solo** and **Play with a friend** buttons. "Start a shared game and invite @ben", "new game with @ben" or "play with @ben" opens a room and invites @ben in one step. In a shared room's lobby or between rounds, a bare `quit` or `exit` asks "Did you mean leave?" with **Leave** and **Stay** buttons instead of being played as a word; during a round it is a guess.
+- **Solo phrasings.** `play solo`, `solo`, `solo game`, `new solo game` and `start new game solo` start a solo game (optionally with a length). Inside a shared room, Nota no longer leaves on its own: it asks "You're still in K7P3. Leave K7P3 to play solo?" with **Leave K7P3 & play solo** and **Stay in K7P3** buttons. During a 4-letter round, bare `solo` is a guess.
+- **One-tap Rematch.** After a solo win or cancel, a **Rematch** button starts a new game with the same length (or type `rematch`). After a shared round, the host gets **Rematch** (next round, same length) and **New length**.
+- **Lighter shared-game server.** The room no longer writes to storage on reads and rejected moves (`not_your_turn`, invalid or repeated words), which cut Durable Object writes by about 76% in load testing; activity is still saved at least every 10 minutes so idle rooms keep their 24-hour life. Finished `#wh-` webhook delivery objects now clear their storage and alarms instead of lingering. Invites to several handles are sent in parallel, each waiting up to 2.5 s for a reply, so inviting 5 friends with slow wakes dropped from about 20 s to about 2.5 s. An IP that sends 10 wrong room codes in a minute is blocked for about a minute.
+- **Client and server.** Client and server version `2026-12-19.1`. Guide, README, playbook, and `Nota-How-to-Play.pdf` updated.
+
 ## 2026-12-18.5
 
 Switching rooms now takes one tap, the host can turn on an optional family-friendly mode, and turns are shorter with 4 or more players, with no extra minute.
