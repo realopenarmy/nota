@@ -343,7 +343,7 @@ def main() -> int:
     r = ana.say("new shared game 5")
     code5 = r.get("room")
     rooms.append(code5)
-    check("create says how to start once a friend joins", r["status"] == "shared_created" and "5 letters. Once a friend joins, type start or just play your first word." in r["message"], str(r))
+    check("create says how to start once a friend joins", r["status"] == "shared_created" and "5 letters. Once a friend joins, type start or just play your first word." in r["message"] and r["message"].split("\n")[0].endswith(" Type family for a family-friendly game."), str(r))
     r = ana.say("table")
     check("host alone is asked to invite a friend", r["status"] == "waiting_for_friend" and "Waiting for a friend to join" in r["message"] and "invite @handle" in r["message"] and code5 in r["message"], str(r))
     r = ben.say(f"join {code5}")

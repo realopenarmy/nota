@@ -2,6 +2,15 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-18.5
+
+Switching rooms now takes one tap, the host can turn on an optional family-friendly mode, and turns are shorter with 4 or more players, with no extra minute.
+
+- **One-tap room switching.** An invite to another room while you're in one now has a **Leave OLD and join NEW** button (and **Stay in OLD**); one tap leaves the current room and joins the new one, or type `leave and join NEW`. If you're not the host and type `start`, Nota says "Only the host (@x) can start. Type leave, then new shared game, to host your own." with a **Leave and open my own room** button, which leaves and opens your own room in one tap.
+- **Family-friendly mode (optional, off by default).** Opening a room ends with "Type family for a family-friendly game." The host turns it on with `family` or `family on`, and off with `family off`. Bare `family` only switches it in the lobby or between rounds; during a round it is a guess. Only the host can change it. When it's on, crude words (profanity, slurs and sexual words, listed in `data/family_blocklist.txt`) are turned down with "Keep it family-friendly—try another word." and don't use the turn.
+- **Turn timers.** A turn's length is now its total time: the 1-minute warning comes inside it, and there is no extra minute. Normal pace: 5 minutes with 2 or 3 players (warning at 4:00), 3 minutes with 4 or more players (warning at 2:00). `fast`: 2 minutes (warning at 1:00).
+- **Client and server.** Client and server version `2026-12-18.5`. Guide, README, playbook, and `Nota-How-to-Play.pdf` updated.
+
 ## 2026-12-18.4
 
 Long boards now use two columns for every word length, and opening a shared room tells the host how to start.

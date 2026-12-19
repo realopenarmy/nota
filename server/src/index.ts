@@ -4,7 +4,7 @@ import { Room, type Env, type Reply } from "./room";
 
 export { Room };
 
-const VERSION = "2026-12-18.3";
+const VERSION = "2026-12-18.5";
 const MAX_BODY = 4096;
 
 function json(body: unknown, status = 200): Response {
