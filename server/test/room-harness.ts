@@ -38,12 +38,15 @@ export async function loadRoomClass(): Promise<new (ctx: unknown, env: unknown) 
 export async function newRoom(opts: { players?: string[]; started?: boolean; test?: Record<string, unknown>; length?: number } = {}) {
   const Room = await loadRoomClass();
   const store = new Map<string, unknown>();
+  const writes = { put: 0, setAlarm: 0 };
+  let alarmAt: number | null = null;
   const sent: Sent[] = [];
   const ctx = {
     storage: {
-      get: async (k: string) => store.get(k), put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)); },
+      get: async (k: string) => store.get(k), put: async (k: string, v: unknown) => { writes.put++; store.set(k, structuredClone(v)); },
       delete: async (k: string) => store.delete(k), deleteAll: async () => store.clear(),
-      setAlarm: async () => {}, deleteAlarm: async () => {},
+      setAlarm: async (t: number) => { writes.setAlarm++; alarmAt = t; }, deleteAlarm: async () => { alarmAt = null; },
+      getAlarm: async () => alarmAt,
     },
     waitUntil: () => {}, blockConcurrencyWhile: (f: () => Promise<void>) => f(),
   };
@@ -64,7 +67,7 @@ export async function newRoom(opts: { players?: string[]; started?: boolean; tes
   for (const n of names.slice(1)) tokens[n] = (await room.join(n, hook(n), key)).body.token;
   if (opts.started !== false) await room.start(tokens[names[0]]);
   sent.length = 0;
-  return { room, tokens, sent };
+  return { room, tokens, sent, writes, store };
 }
 
 /** Run `fn` with Date.now() moved forward by `ms`. */
