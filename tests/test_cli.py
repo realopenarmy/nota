@@ -141,7 +141,7 @@ def test_cli_subprocess_json_and_images(tmp_path):
     assert r["message"] == "@a \u00b7 STONE 3\u20132"
     with Image.open(r["image"]) as im:
         from nota import render as R
-        assert im.size[0] == R.BOARD_W and im.size[1] % 60 == 0 and im.size[1] <= R.MAX_PAPER_H
+        assert im.size[0] == R.BOARD_OUT_W and im.size[1] <= round(R.MAX_PAPER_H * R.BOARD_OUT_W / R.BOARD_W)
     assert nota("say", "--chat", "k", "--player", "@a", "good luck all")["status"] == "ignored"
     assert nota("rules")["message"].startswith("Nota rules")
     assert "probe" not in nota("rules")["message"].lower()
