@@ -121,6 +121,7 @@ export default {
       case "state": return reply(await stub.state(body.token));
       case "start": return reply(await stub.start(body.token, body.length, body.pace));
       case "pace": return reply(await stub.setPace(body.token, body.pace));
+      case "family": return reply(await stub.setFamily(body.token, body.on));
       case "guess": return reply(await stub.guess(body.token, body.word));
       case "vote": return reply(await stub.vote(body.token));
       case "keep": return reply(await stub.keepPlaying(body.token));

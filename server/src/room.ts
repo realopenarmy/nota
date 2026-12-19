@@ -7,7 +7,7 @@ import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
   parseWordLength, applyTurnPace, uniqueName, validWebhookUrl, votesNeeded, winPoints, castVote, clearVotes, voteAlertDue,
   INVITE_TTL_MS, INVITE_WEBHOOK_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
-  NORMAL_TURN_MS, FAST_TURN_MS, GRACE_MS,
+  NORMAL_TURN_MS, FAST_TURN_MS, GRACE_MS, effectiveTurnMs,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
   normalizeHandle, validOwnerKey, migrateName, webhookLogLine, webhookOk, type Invite,
   PING_WAIT_MS, PINGS_PER_HOUR, pingReusable, pingVerdict, wakeResult,
@@ -15,7 +15,7 @@ import {
   brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, type Broken,
   nextInviteRetryAt, popDueInviteRetries, pruneInviteRetries, scheduleInviteRetry, type InviteRetry,
 } from "./logic";
-import { secretWords, validBlob } from "./words";
+import { familyBlocked, secretWords, validBlob } from "./words";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -53,6 +53,7 @@ interface RoomState {
   recent: string[]; forced: string[]; seq: number;
   wordLength: number | null;
   invitesSent?: number[];
+  familyFriendly?: boolean; // host toggle (family / family off); off by default
 }
 interface HandleRec {
   handle: string; keyHash: string; hook: Hook | null; invites: Invite[]; inbound: number[];
@@ -174,6 +175,7 @@ export class Room extends DurableObject<Env> {
         points: r.scores[p.name]?.wins ?? 0, wins: r.scores[p.name]?.wins ?? 0,
       })),
       length: rowsFrom ? rowsFrom.secret.length : r.wordLength,
+      family_friendly: !!r.familyFriendly,
       rows: (rowsFrom?.rows ?? []).map((x) => ({ ...x, color: colors.get(x.player) ?? "#8a7050" })),
       turn: g ? {
         player: this.name(g.turn), you: me ? g.turn === me.id : false, seq: g.turnSeq,
@@ -183,7 +185,7 @@ export class Room extends DurableObject<Env> {
       last: r.last ? { ...r.last, points: r.last.status === "won" ? 1 : r.last.points } : r.last,
       scores: Object.entries(r.scores).map(([player, v]) => ({ player, points: v.wins, wins: v.wins }))
         .sort((a, b) => b.wins - a.wins || a.player.localeCompare(b.player)),
-      limits: { turn_s: r.cfg.turnMs / 1000, grace_s: r.cfg.graceMs / 1000, idle_s: r.cfg.idleMs / 1000, max_players: MAX_PLAYERS },
+      limits: { turn_s: effectiveTurnMs(r.cfg.turnMs, r.players.length) / 1000, grace_s: r.cfg.graceMs / 1000, idle_s: r.cfg.idleMs / 1000, max_players: MAX_PLAYERS },
       now: Date.now(),
     };
   }
@@ -302,10 +304,12 @@ export class Room extends DurableObject<Env> {
 
   private beginTurn(g: Game, playerId: string, now: number): void {
     const cfg = this.room!.cfg;
+    // The turn length is the total time: the 1-minute warning comes GRACE_MS before the end, with no extra minute.
+    const turnMs = effectiveTurnMs(cfg.turnMs, this.room!.players.length);
     g.turn = playerId;
     g.turnStart = now;
-    g.deadline = now + cfg.turnMs;
-    g.skipAt = now + cfg.turnMs + cfg.graceMs;
+    g.deadline = now + Math.max(0, turnMs - cfg.graceMs);
+    g.skipAt = now + turnMs;
     g.nudged = false;
     g.turnSeq += 1;
   }
@@ -493,6 +497,19 @@ export class Room extends DurableObject<Env> {
     return this.ok(me, "pace_set", { pace: r.cfg.turnMs === FAST_TURN_MS ? "fast" : "normal" });
   }
 
+  /** Host turns family-friendly mode on or off (lobby, between rounds, or mid-round). */
+  async setFamily(token: unknown, on: unknown): Promise<Reply> {
+    const me = await this.auth(token);
+    if ("http" in me) return me;
+    const r = this.room!;
+    if (r.host !== me.id) return { http: 403, body: { ok: false, status: "not_host", message: "Only the host can change family-friendly mode.", state: this.view(me) } };
+    const v = on == null ? "" : String(on).trim().toLowerCase();
+    if (!["on", "off", "true", "false", "1", "0"].includes(v)) return err(400, "bad_family", "Family-friendly mode is on or off.");
+    r.familyFriendly = v === "on" || v === "true" || v === "1";
+    await this.save();
+    return this.ok(me, "family_set", { family_friendly: r.familyFriendly });
+  }
+
   async guess(token: unknown, raw: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
@@ -518,6 +535,10 @@ export class Room extends DurableObject<Env> {
     const secret = this.peekSecret();
     const bad = checkWord(word, secret.length, validBlob());
     if (bad) { await this.save(); return this.ok(me, "rejected", { message: bad }); }
+    if (r.familyFriendly && familyBlocked(word)) {
+      await this.save();
+      return this.ok(me, "rejected", { message: "Keep it family-friendly—try another word." });
+    }
     const now = Date.now();
     this.takeSecret(secret);
     this.beginRound(secret, now);
@@ -529,6 +550,10 @@ export class Room extends DurableObject<Env> {
     const g = r.game!;
     const bad = checkWord(word, g.secret.length, validBlob());
     if (bad) { await this.save(); return this.ok(me, "rejected", { message: bad }); }
+    if (r.familyFriendly && familyBlocked(word)) {
+      await this.save();
+      return this.ok(me, "rejected", { message: "Keep it family-friendly—try another word." });
+    }
     const [a, b] = clue(g.secret, word);
     const dup = g.rows.find((x) => x.word === word);
     if (dup && word !== g.secret) { await this.save(); return this.ok(me, "repeat", { word, a, b, by: dup.player }); }

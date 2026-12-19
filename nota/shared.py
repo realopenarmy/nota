@@ -1118,7 +1118,7 @@ def create(chat: str, player: str, length: int | str | None = None, confirm: boo
     alert = "" if load_webhook() else " Turn alerts are off — type board to check."
     start_hint = (f" {n} letters. Once a friend joins, type start or just play your first word." if n else
                   " Once a friend joins, type start (or start 5) or just play your first word.")
-    msg = f"Room {body['code']} is open.{start_hint}{alert}"
+    msg = f"Room {body['code']} is open.{start_hint}{alert} Type family for a family-friendly game."
     # the button widget keeps the short question; the message carries the how-to-start line
     question = f"Room {body['code']} is open.{alert}"
     return _res("shared_created", msg, room=body["code"], fingerprint=_fingerprint(st),
@@ -1279,6 +1279,33 @@ def start(chat: str, spec: int | str | None = None) -> dict:
     return _state_res("started", st, msg)
 
 
+def set_family(chat: str, on: bool) -> dict:
+    """Host turns family-friendly mode on or off (server: host only)."""
+    rec, body, alt = _act(chat, "family", {"on": "on" if on else "off"}, retry=False)
+    if body is None:
+        return alt
+    s = body["status"]
+    if s in ("not_host", "bad_family"):
+        return _res("rejected", body.get("message") or "Only the host can change family-friendly mode.")
+    if s != "family_set":
+        return _res("rejected", body.get("message", "The server said no."))
+    if on:
+        msg = "Family-friendly mode is on. Crude words are turned down and don't use the turn. Type family off to turn it off."
+    else:
+        msg = "Family-friendly mode is off."
+    return _res("family_set", msg, family_friendly=on, fingerprint=_fingerprint(body["state"]))
+
+
+def family_word(chat: str) -> dict | None:
+    """Bare 'family' in a shared room: the toggle in the lobby or between rounds; None during a round (it's a guess)."""
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt
+    if body["state"].get("status") == "active":
+        return None
+    return set_family(chat, True)
+
+
 def set_pace(chat: str, pace: str) -> dict:
     rec, body, alt = _act(chat, "pace", {"pace": pace}, retry=False)
     if body is None:
@@ -1293,7 +1320,7 @@ def set_pace(chat: str, pace: str) -> dict:
     ready = len(st.get("players") or []) >= 2
     if pace == "fast":
         hint = HOST_START if ready else "Play a word once a friend joins, or type start 5."
-        msg = f"Fast turns are on: {mins} min + a 1-min warning. {hint}"
+        msg = f"Fast turns are on: {mins} min per turn, with the 1-min warning 1 minute before the end. {hint}"
     else:
         hint = HOST_START if ready else "Play a word once a friend joins, or type start 5 fast."
         msg = f"{mins} min turns are on. {hint}"

@@ -97,7 +97,8 @@ def test_new_room_message_explains_how_to_start(fake):
     r = join_room(fake)
     off = "" if shared.load_webhook() else " Turn alerts are off — type board to check."
     assert r["message"].split("\n")[0] == ("Room K7P3 is open. Once a friend joins, type start (or start 5) "
-                                          "or just play your first word." + off)
+                                          "or just play your first word." + off
+                                          + " Type family for a family-friendly game.")
     assert r["question"] == "Room K7P3 is open." + off
     assert r["buttons"] == [{"label": "Invite a friend", "value": "invite a friend"}]
 
@@ -109,7 +110,8 @@ def test_new_room_with_a_length_message_explains_how_to_start(fake):
     off = "" if shared.load_webhook() else " Turn alerts are off — type board to check."
     assert r["status"] == "shared_created"
     assert r["message"].split("\n")[0] == ("Room K7P3 is open. 5 letters. Once a friend joins, type start "
-                                          "or just play your first word." + off)
+                                          "or just play your first word." + off
+                                          + " Type family for a family-friendly game.")
     assert r["question"] == "Room K7P3 is open." + off
     assert r["buttons"] == [{"label": "Invite a friend", "value": "invite a friend"}]
 
@@ -286,7 +288,7 @@ def test_fast_in_lobby_sets_pace_without_starting(fake):
     fake.replies["pace"] = (200, {"ok": True, "status": "pace_set", "pace": "fast", "state": lobby})
     r = say("fast")
     assert r["status"] == "pace_set"
-    assert r["message"] == "Fast turns are on: 2 min + a 1-min warning. " + shared.HOST_START
+    assert r["message"] == "Fast turns are on: 2 min per turn, with the 1-min warning 1 minute before the end. " + shared.HOST_START
     path, body = fake.calls[-1]
     assert path == "/rooms/K7P3/pace" and body["pace"] == "fast"
     assert not any(p.endswith("/start") or p.endswith("/guess") for p, _ in fake.calls)
@@ -2013,3 +2015,68 @@ def test_leave_and_open_button_leaves_then_opens_a_new_room(fake):
     assert paths.index("/rooms/K7P3/leave") < len(paths) - 1 and paths[-1] == "/rooms"
     assert fake.calls[-1][1].get("length") == 6
     assert shared.current_room("main") == "N3W9"
+
+
+# ---- family-friendly mode ----
+
+def test_parse_family_commands():
+    assert cli.parse("family on") == ("family_set", "on")
+    assert cli.parse("Family off!") == ("family_set", "off")
+    assert cli.parse("family") == ("bare", "family")  # bare word: decided by the room's status
+
+
+def test_room_open_message_offers_family_mode(fake):
+    r = join_room(fake)
+    assert r["message"].split("\n")[0].endswith(" Type family for a family-friendly game.")
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
+                                    "state": state(status="lobby", turn=None, length=5)})
+    shared.leave("main")
+
+
+def _family_replies(fake, on=True):
+    fake.replies["family"] = (200, {"ok": True, "status": "family_set", "family_friendly": on,
+                                    "state": state(status="lobby", turn=None)})
+
+
+def test_host_toggles_family_mode_in_the_lobby(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None)})
+    _family_replies(fake, True)
+    r = say("family")
+    assert r["status"] == "family_set" and r["message"].startswith("Family-friendly mode is on.")
+    assert ("/rooms/K7P3/family", {"token": "t" * 48, "on": "on"}) in fake.calls
+    _family_replies(fake, False)
+    r = say("family off")
+    assert r["status"] == "family_set" and r["message"] == "Family-friendly mode is off."
+    assert fake.calls[-1] == ("/rooms/K7P3/family", {"token": "t" * 48, "on": "off"})
+    _family_replies(fake, True)
+    r = say("family on")
+    assert r["status"] == "family_set" and fake.calls[-1][1]["on"] == "on"
+
+
+def test_bare_family_during_a_round_is_a_guess(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="active")})
+    fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "word": "FAMILY", "a": 1, "b": 0,
+                                   "kind": "call", "next": "Ben", "state": state(status="active")})
+    r = say("family")
+    assert r["status"] != "family_set"
+    paths = [p for p, _ in fake.calls]
+    assert "/rooms/K7P3/guess" in paths and "/rooms/K7P3/family" not in paths
+    assert fake.calls[paths.index("/rooms/K7P3/guess")][1]["word"].upper() == "FAMILY"
+
+
+def test_family_on_during_a_round_still_toggles(fake):
+    join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="active")})
+    _family_replies(fake, True)
+    r = say("family on")
+    assert r["status"] == "family_set"
+
+
+def test_non_host_family_toggle_is_rejected(fake):
+    join_room(fake)
+    fake.replies["family"] = (403, {"ok": False, "status": "not_host",
+                                    "message": "Only the host can change family-friendly mode."})
+    r = say("family off")
+    assert r["status"] == "rejected" and r["message"] == "Only the host can change family-friendly mode."

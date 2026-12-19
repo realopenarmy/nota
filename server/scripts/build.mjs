@@ -17,6 +17,11 @@ const secret = readFileSync(join(data, "words_secret.txt"), "utf8").split(/\s+/)
 writeFileSync(join(dist, "words_valid.txt"), valid.join("\n") + "\n");
 writeFileSync(join(dist, "words_secret.txt"), secret.join("\n") + "\n");
 
+const family = readFileSync(join(data, "family_blocklist.txt"), "utf8").split("\n")
+  .filter((l) => !l.trim().startsWith("#")).join(" ").split(/\s+/)
+  .map((w) => w.trim().toLowerCase()).filter((w) => /^[a-z]+$/.test(w));
+writeFileSync(join(dist, "family_blocklist.txt"), family.join("\n") + "\n");
+
 await build({
   entryPoints: [join(here, "src", "index.ts")],
   outfile: join(dist, "worker.js"),
@@ -30,4 +35,4 @@ await build({
   legalComments: "none",
   logLevel: "warning",
 });
-console.log(`built dist/worker.js (${valid.length} valid words, ${secret.length} secrets)`);
+console.log(`built dist/worker.js (${valid.length} valid words, ${secret.length} secrets, ${family.length} family-blocked)`);

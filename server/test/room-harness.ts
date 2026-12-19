@@ -7,8 +7,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const VALID = ["planet", "planer", "planes", "plated", "stone", "table", "plate", "cat", "ant", "plan"].join("\n");
+const VALID = ["planet", "planer", "planes", "plated", "stone", "table", "plate", "cat", "ant", "plan", "prick", "dicks", "pussy", "family"].join("\n");
 const SECRET = "PLANET\n";
+const FAMILY = "prick\ndicks\nboobs\nhorny\npenis\npussy\nfuck\n";
 
 export interface Sent { to: string; type: string; extra: Record<string, unknown> }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -25,8 +26,8 @@ export async function loadRoomClass(): Promise<new (ctx: unknown, env: unknown) 
     plugins: [{
       name: "words",
       setup(b) {
-        b.onResolve({ filter: /words_(valid|secret)\.txt$/ }, (a) => ({ path: a.path, namespace: "words" }));
-        b.onLoad({ filter: /.*/, namespace: "words" }, (a) => ({ contents: a.path.includes("valid") ? VALID : SECRET, loader: "text" }));
+        b.onResolve({ filter: /(words_(valid|secret)|family_blocklist)\.txt$/ }, (a) => ({ path: a.path, namespace: "words" }));
+        b.onLoad({ filter: /.*/, namespace: "words" }, (a) => ({ contents: a.path.includes("family") ? FAMILY : a.path.includes("valid") ? VALID : SECRET, loader: "text" }));
       },
     }],
   });
@@ -34,7 +35,7 @@ export async function loadRoomClass(): Promise<new (ctx: unknown, env: unknown) 
 }
 
 /** One room with its webhook deliveries recorded in `sent`. */
-export async function newRoom(opts: { players?: string[]; started?: boolean } = {}) {
+export async function newRoom(opts: { players?: string[]; started?: boolean; test?: Record<string, unknown>; length?: number } = {}) {
   const Room = await loadRoomClass();
   const store = new Map<string, unknown>();
   const sent: Sent[] = [];
@@ -58,7 +59,7 @@ export async function newRoom(opts: { players?: string[]; started?: boolean } = 
   const key = "abcdefghijklmnop";
   const hook = (n: string) => `https://hooks.example.com/${n}`;
   const tokens: Record<string, string> = {};
-  const c = await room.create({ code: "TEST", name: names[0], hook: hook(names[0]), key, length: 6, test: { secrets: ["PLANET"] } });
+  const c = await room.create({ code: "TEST", name: names[0], hook: hook(names[0]), key, length: opts.length ?? 6, test: { secrets: ["PLANET"], ...(opts.test ?? {}) } });
   tokens[names[0]] = c.body.token;
   for (const n of names.slice(1)) tokens[n] = (await room.join(n, hook(n), key)).body.token;
   if (opts.started !== false) await room.start(tokens[names[0]]);

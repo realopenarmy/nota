@@ -31,6 +31,8 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*(?:video|watch\s+(?:the\s+)?video|show\s+(?:me\s+)?(?:the\s+)?video)\s*[?.!]*\s*$", re.I), "video"),
     (re.compile(r"^\s*(?:invites|my\s+invites)\s*[?.!]*\s*$", re.I), "invites"),
     (re.compile(r"^\s*not\s+now\s*[.!]*\s*$", re.I), "not_now"),
+    # family-friendly mode: "family on" / "family off" anywhere in a room; bare "family" only outside a round
+    (re.compile(r"^\s*family\s+(on|off)\s*[.!]*\s*$", re.I), "family_set"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     # one-tap buttons: "Leave OLD and join NEW" (invite while in another room), "Leave and open my own room"
     (re.compile(r"^\s*leave\s+and\s+join\s+(?:room\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "leave_and_join"),
@@ -95,7 +97,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
         m = rx.match(text)
         if m:
             extra = m.group(1) if cmd in ("shared_new", "shared_new_confirm", "shared_join", "new", "invite",
-                                          "leave_and_join", "leave_and_open") else None
+                                          "leave_and_join", "leave_and_open", "family_set") else None
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
@@ -134,6 +136,8 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return shared.join(chat, player, word or "")
     if cmd == "start":
         return shared.start(chat, word)
+    if cmd == "family_set":
+        return shared.set_family(chat, (word or "").lower() == "on")
     if cmd == "invite":
         return shared.invite(chat, invite_handles(word))
     if cmd == "invites":
@@ -162,6 +166,10 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         w = word or ""
         if cmd == "bare" and not rules.is_word(w) and w.lower() in CHATTER:
             return {"status": "ignored", "message": "", "renders": []}
+        if cmd == "bare" and w.lower() == "family" and shared.current_room(chat):
+            res = shared.family_word(chat)
+            if res is not None:
+                return res
         if cmd == "bare" and w.lower() in ("fast", "normal") and shared.current_room(chat):
             res = shared.set_pace(chat, w.lower())
             if res["status"] != "game_active":

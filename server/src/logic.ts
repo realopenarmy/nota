@@ -137,7 +137,20 @@ export function parseWordLength(raw: unknown, words: string[]): { length: number
 
 /** Default (normal) turn length, and the host's optional fast pace. Grace (the 1-minute warning) is unchanged. */
 export const NORMAL_TURN_MS = 5 * 60_000;
+/** Normal pace in a room with BIG_ROOM_PLAYERS or more players. */
+export const BIG_ROOM_TURN_MS = 3 * 60_000;
+export const BIG_ROOM_PLAYERS = 4;
 export const FAST_TURN_MS = 2 * 60_000;
+
+/**
+ * Total length of one turn (the 1-minute warning comes inside it, GRACE_MS before the end).
+ * fast: 2 minutes. normal: 5 minutes with 2-3 players, 3 minutes with 4 or more.
+ * A custom test timer (neither default) is used as is.
+ */
+export function effectiveTurnMs(turnMs: number, players: number): number {
+  if (turnMs === NORMAL_TURN_MS && players >= BIG_ROOM_PLAYERS) return BIG_ROOM_TURN_MS;
+  return turnMs;
+}
 export const GRACE_MS = 60_000;
 
 export type TurnPace = "fast" | "normal";
