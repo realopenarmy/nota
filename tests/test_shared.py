@@ -1930,3 +1930,86 @@ def test_failed_shown_report_does_not_break_the_invite(fake, capsys):
     cli.main(["event", "--chat", "main", json.dumps(body)])
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "invited" and len(out["images"]) == 1
+
+
+# ---- one-tap room switching (issue #5) ----
+
+def test_parse_leave_and_switch_commands():
+    assert cli.parse("leave and join XMYK") == ("leave_and_join", "XMYK")
+    assert cli.parse("Leave and join room xmyk!") == ("leave_and_join", "xmyk")
+    assert cli.parse("leave and open room") == ("leave_and_open", None)
+    assert cli.parse("leave and open room 6") == ("leave_and_open", "6")
+    assert cli.parse("leave") == ("leave", None)
+
+
+def test_invite_while_in_another_room_offers_leave_and_join(fake):
+    join_room(fake)  # in K7P3
+    with_handle(fake, [inv(room="XMYK", id_="inv-XMYK-1")])
+    body = {"nota_event": {"v": 1, "type": "invited", "handle": "ben", **inv(room="XMYK", id_="inv-XMYK-1")}}
+    r = shared.event("main", json.dumps(body))
+    assert r["status"] == "invited"
+    assert r["message"] == ("Ana invited you to a shared game (5 letters, room XMYK). You're in room K7P3 now. "
+                             "Tap Leave K7P3 and join XMYK, or type leave and join XMYK.")
+    assert r["question"] == "Leave K7P3 and join XMYK?"
+    assert r["buttons"] == [{"label": "Leave K7P3 and join XMYK", "value": "leave and join XMYK"},
+                             {"label": "Stay in K7P3", "value": "not now"}]
+    assert r["renders"][0]["hint"] == "Leave K7P3 and join XMYK, or stay"
+    assert shared.current_room("main") == "K7P3"
+
+
+def test_leave_and_join_button_leaves_then_joins_in_one_step(fake):
+    join_room(fake)
+    fake.replies["leave"] = (200, {"ok": True, "status": "left"})
+    fake.replies["join"] = (200, {"ok": True, "status": "joined", "code": "XMYK", "token": "u" * 48,
+                                  "state": state(code="XMYK", status="lobby", turn=None, you="Ana")})
+    r = say("leave and join XMYK")
+    assert r["status"] == "shared_joined" and r["message"].startswith("Left K7P3. Joined XMYK.")
+    paths = [p for p, _ in fake.calls]
+    assert paths.index("/rooms/K7P3/leave") < paths.index("/rooms/XMYK/join")
+    assert shared.current_room("main") == "XMYK"
+
+
+def test_leave_and_join_when_the_new_room_is_gone_says_left_and_why(fake):
+    join_room(fake)
+    fake.replies["leave"] = (200, {"ok": True, "status": "left"})
+    fake.replies["join"] = (404, {"ok": False, "status": "no_room"})
+    r = say("leave and join XMYK")
+    assert r["status"] == "rejected" and r["message"].startswith("Left K7P3. Can't find room XMYK.")
+    assert shared.current_room("main") is None
+
+
+def _non_host_start(fake, length=None):
+    join_room(fake)
+    fake.replies["start"] = (403, {"ok": False, "status": "not_host",
+                                   "message": "Only the host (@ben) can start.",
+                                   "state": state(status="lobby", turn=None, host="@ben", you="Ana")})
+    return say("start" if length is None else f"start {length}")
+
+
+def test_non_host_start_offers_leave_and_open_own_room(fake):
+    r = _non_host_start(fake)
+    assert r["status"] == "rejected"
+    assert r["message"] == "Only the host (@ben) can start. Type leave, then new shared game, to host your own."
+    assert r["question"] == "Leave and open your own room?"
+    assert r["buttons"] == [{"label": "Leave and open my own room", "value": "leave and open room"},
+                             {"label": "Stay in K7P3", "value": "not now"}]
+    assert shared.current_room("main") == "K7P3"
+    fake.replies["start"] = (403, {"ok": False, "status": "not_host",
+                                   "message": "Only the host (@ben) can start.",
+                                   "state": state(status="lobby", turn=None, host="@ben", you="Ana")})
+    r = say("start 6")
+    assert r["buttons"][0]["value"] == "leave and open room 6"
+
+
+def test_leave_and_open_button_leaves_then_opens_a_new_room(fake):
+    _non_host_start(fake)
+    fake.replies["leave"] = (200, {"ok": True, "status": "left"})
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "N3W9", "token": "u" * 48,
+                                    "state": state(code="N3W9", status="lobby", turn=None, length=6)})
+    r = say("leave and open room 6")
+    assert r["status"] == "shared_created" and r["message"].startswith("Left K7P3. Room N3W9 is open. 6 letters.")
+    assert r["buttons"] == [{"label": "Invite a friend", "value": "invite a friend"}]
+    paths = [p for p, _ in fake.calls]
+    assert paths.index("/rooms/K7P3/leave") < len(paths) - 1 and paths[-1] == "/rooms"
+    assert fake.calls[-1][1].get("length") == 6
+    assert shared.current_room("main") == "N3W9"

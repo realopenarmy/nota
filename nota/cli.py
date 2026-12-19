@@ -32,6 +32,10 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*(?:invites|my\s+invites)\s*[?.!]*\s*$", re.I), "invites"),
     (re.compile(r"^\s*not\s+now\s*[.!]*\s*$", re.I), "not_now"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
+    # one-tap buttons: "Leave OLD and join NEW" (invite while in another room), "Leave and open my own room"
+    (re.compile(r"^\s*leave\s+and\s+join\s+(?:room\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "leave_and_join"),
+    (re.compile(r"^\s*leave\s+and\s+(?:open|new)\s+(?:my\s+own\s+)?(?:shared\s+)?(?:room|game)?"
+                r"(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "leave_and_open"),
     (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
     (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
     (re.compile(r"^\s*cancel\s*[.!]*\s*$", re.I), "cancel"),
@@ -90,7 +94,8 @@ def parse(text: str) -> tuple[str, str | None] | None:
     for rx, cmd in SAY_PATTERNS:
         m = rx.match(text)
         if m:
-            extra = m.group(1) if cmd in ("shared_new", "shared_new_confirm", "shared_join", "new", "invite") else None
+            extra = m.group(1) if cmd in ("shared_new", "shared_new_confirm", "shared_join", "new", "invite",
+                                          "leave_and_join", "leave_and_open") else None
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
@@ -115,8 +120,12 @@ COMMAND_WORDS = {"start": "START", "leave": "LEAVE", "cancel": "CANCEL"}
 
 def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dict:
     """Route a parsed chat command when this chat is in a shared room (or is joining/creating one)."""
-    if cmd in ("shared_new", "shared_new_confirm", "shared_join") and not player:
+    if cmd in ("shared_new", "shared_new_confirm", "shared_join", "leave_and_join", "leave_and_open") and not player:
         raise SystemExit("--player is required")
+    if cmd == "leave_and_join":
+        return shared.leave_and_join(chat, player, word or "")
+    if cmd == "leave_and_open":
+        return shared.leave_and_open(chat, player, word)
     if cmd == "shared_new":
         return shared.create(chat, player, length=word)
     if cmd == "shared_new_confirm":
@@ -183,7 +192,8 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     files = [str(f) for f in (res.get("files") or [])]
     out = {k: v for k, v in res.items() if k not in ("renders", "files", "fingerprint", "_mark_invite_shown", "_listed_invite_ids")}
     out["command"] = cmd
-    if (cmd in ("shared_new", "shared_new_confirm", "shared_join", "join_invite") and out.get("status") in ("shared_created", "shared_joined")
+    if (cmd in ("shared_new", "shared_new_confirm", "shared_join", "join_invite", "leave_and_join", "leave_and_open")
+            and out.get("status") in ("shared_created", "shared_joined")
             and not out.get("duplicate")):
         line = shared.handle_nudge()  # no handle yet: one reminder a day (never in an event run)
         if line:
@@ -253,7 +263,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # nothing to keep outside a room
     if cmd in SHARED_ONLY and not in_room:
         cmd, word = "bare", COMMAND_WORDS[cmd]  # plain word in solo play, exactly as before
-    if in_room or cmd in ("shared_new", "shared_new_confirm", "shared_join"):
+    if in_room or cmd in ("shared_new", "shared_new_confirm", "shared_join", "leave_and_join", "leave_and_open"):
         prior = shared.seen_get(chat, msg_id) if msg_id else None
         if prior is not None:
             return finish(dict(prior, duplicate=True), chat, cmd)
@@ -264,7 +274,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                    "message": "Couldn't reach the Nota server. Try again in a moment."}
         if res.get("status") == "ignored":
             return finish(res, chat, cmd)
-        if cmd == "shared_join" and res.get("status") == "shared_joined":
+        if cmd in ("shared_join", "leave_and_join") and res.get("status") == "shared_joined":
             shared.dismiss_joined(res.get("room") or shared.current_room(chat) or "")
         if msg_id and res.get("status") != "error":
             shared.seen_put(chat, msg_id, res)

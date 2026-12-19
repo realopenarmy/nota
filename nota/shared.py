@@ -1125,6 +1125,35 @@ def create(chat: str, player: str, length: int | str | None = None, confirm: boo
                 question=question, buttons=invite_friend_button())
 
 
+def leave_and_join(chat: str, player: str, code_raw: str) -> dict:
+    """The "Leave OLD and join NEW" button: leave the current room, then join the invited one, in one step."""
+    code_raw = code_raw.strip().upper()
+    old = current_room(chat)
+    if old == code_raw:
+        return status(chat)
+    if old:
+        r = leave(chat)
+        if r["status"] != "left":
+            return r
+    res = join(chat, player, code_raw)
+    if old:
+        res["message"] = f"Left {old}. {res.get('message', '')}".strip()
+    return res
+
+
+def leave_and_open(chat: str, player: str, length: int | str | None = None) -> dict:
+    """The "Leave and open my own room" button: leave the current room, then open a new shared room, in one step."""
+    old = current_room(chat)
+    if old:
+        r = leave(chat)
+        if r["status"] != "left":
+            return r
+    res = create(chat, player, length)
+    if old and res["status"] == "shared_created":
+        res["message"] = f"Left {old}. {res['message']}"
+    return res
+
+
 def join(chat: str, player: str, code_raw: str) -> dict:
     code_raw = code_raw.strip().upper()
     if current_room(chat) == code_raw:
@@ -1234,7 +1263,14 @@ def start(chat: str, spec: int | str | None = None) -> dict:
         return alt
     st = body["state"]
     s = body["status"]
-    if s in ("not_host", "need_players", "bad_length", "bad_pace"):
+    if s == "not_host":  # a dead end before: offer to host their own room in one tap
+        room = st.get("code") or rec.get("room")
+        ln = f" {n}" if n else ""
+        msg = f"{body['message'].rstrip('.')}. Type leave, then new shared game, to host your own."
+        return _res("rejected", msg, room=room, fingerprint=_fingerprint(st), question="Leave and open your own room?",
+                    buttons=[{"label": "Leave and open my own room", "value": f"leave and open room{ln}"},
+                             {"label": f"Stay in {room}", "value": "not now"}])
+    if s in ("need_players", "bad_length", "bad_pace"):
         return _res("rejected", body["message"])
     if s == "game_active":
         return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
@@ -1682,10 +1718,13 @@ def _invite_event(chat: str, ev: dict, defer_mark: bool = False) -> dict:
     if cur == x["room"]:
         _dismiss(d, x["room"])  # nothing left to accept
         res = _in_room_invite(chat, x)
-    elif cur:  # no buttons: Join game would be refused until they leave
-        msg += f" You're in room {cur} now, so type leave first, then join {x['room']}."
-        card = invite_card(x, hint=f"Type leave, then join {x['room']}")
-        res = _res("invited", msg, [card], room=x["room"], buttons=[])
+    elif cur:  # one tap leaves the current room and joins this one
+        msg += (f" You're in room {cur} now. Tap Leave {cur} and join {x['room']}, "
+                f"or type leave and join {x['room']}.")
+        card = invite_card(x, hint=f"Leave {cur} and join {x['room']}, or stay")
+        res = _res("invited", msg, [card], room=x["room"], question=f"Leave {cur} and join {x['room']}?",
+                   buttons=[{"label": f"Leave {cur} and join {x['room']}", "value": f"leave and join {x['room']}"},
+                            {"label": f"Stay in {cur}", "value": "not now"}])
     else:
         msg += " Type join to play."
         res = _res("invited", msg, [invite_card(x)], room=x["room"], question="Join the game?",
