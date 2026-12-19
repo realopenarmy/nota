@@ -1,6 +1,7 @@
 """Board, winner card, cancelled card and avatar images (paper-notebook style)."""
 from __future__ import annotations
 
+import contextvars
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -29,6 +30,50 @@ SEAL = (163, 52, 32, 255)
 TILE = (250, 243, 226, 255)
 TILE_EDGE = (92, 64, 38, 255)
 EMPTY_EDGE = (176, 150, 112, 170)
+
+# ---------- themes ----------
+#
+# Light is the warm paper notebook (default). Optional dark mode ("dark mode" / "light mode") draws the same
+# layout on a dark slate background with light letters. Every themed colour is looked up through C() while a
+# picture is drawn, so the layout code is shared by both themes.
+
+BOARD_OUT_W = 1080  # boards are laid out on the 1920 grid, then saved at 1080 px wide (proportional height)
+
+THEMES = {
+    "light": {
+        "INK": INK, "MUTED": MUTED, "DIM": DIM, "SEAL": SEAL, "TILE": TILE, "TILE_EDGE": TILE_EDGE,
+        "EMPTY_EDGE": EMPTY_EDGE,
+        "EMPTY_FILL": (255, 250, 236, 40),
+        "BLANK_FILL": (255, 250, 236, 50), "BLANK_EDGE": (140, 110, 78, 90), "BLANK_LINE": INK,
+        "RULE": (120, 86, 54, 110), "RULE_SOFT": (120, 86, 54, 90), "RULE_MID": (120, 86, 54, 80),
+        "COPYRIGHT": (130, 106, 78, 255),
+        "SHADOW": (80, 50, 20, 44),
+    },
+    "dark": {
+        "INK": (240, 242, 246, 255),          # bright off-white letters and titles
+        "MUTED": (184, 193, 208, 255),        # names, hints
+        "DIM": (156, 166, 182, 255),          # small captions
+        "SEAL": (255, 128, 104, 255),         # clues, tally, turn underline: warm coral on slate
+        "TILE": (37, 43, 55, 255),            # tile cards a step lighter than the background
+        "TILE_EDGE": (96, 108, 130, 255),     # subtle border so each card reads
+        "EMPTY_EDGE": (104, 116, 138, 190),
+        "EMPTY_FILL": (255, 255, 255, 10),
+        "BLANK_FILL": (28, 33, 43, 255), "BLANK_EDGE": (118, 130, 152, 200),
+        "BLANK_LINE": (226, 231, 239, 255),   # legible secret-word blanks
+        "RULE": (140, 152, 174, 110), "RULE_SOFT": (140, 152, 174, 90), "RULE_MID": (140, 152, 174, 80),
+        "COPYRIGHT": (132, 142, 160, 255),
+        "SHADOW": (0, 0, 0, 110),
+    },
+}
+_theme: contextvars.ContextVar[str] = contextvars.ContextVar("nota_theme", default="light")
+
+
+def C(name: str):
+    return THEMES[_theme.get()][name]
+
+
+def theme_of(spec: dict) -> str:
+    return "dark" if spec.get("theme") == "dark" else "light"
 
 
 # ---------- fonts ----------
@@ -84,14 +129,16 @@ def _cx(w: int) -> float:
 
 def _paper(h: int, w: int = W) -> Image.Image:
     """Paper + ruled lines + stitched burgundy binding, as an RGBA canvas at S scale.
-    The 1x paper is cached on disk by size (a small PNG); the S-scale canvas is an upscale of it."""
+    The 1x paper is cached on disk by size (a small PNG); the S-scale canvas is an upscale of it.
+    Dark mode uses its own cached slate background (drawn on first use)."""
+    dark = _theme.get() == "dark"
     cache = renders_dir() / "_cache"
-    path = cache / f"paper{PAPER_VERSION}-{w}x{h}.png"
+    path = cache / f"{'dark-' if dark else ''}paper{PAPER_VERSION}-{w}x{h}.png"
     if path.exists():
         base = Image.open(path).convert("RGB")
     else:
         cache.mkdir(parents=True, exist_ok=True)
-        base = _make_paper(h, w)
+        base = _make_dark_paper(h, w) if dark else _make_paper(h, w)
         base.save(path, "PNG", compress_level=1)
     # nearest-neighbour upscale is nearly free and the 2x2 box reduce in _finish returns the paper exactly
     return base.resize((w * S, h * S), Image.Resampling.NEAREST).convert("RGBA")
@@ -132,6 +179,42 @@ def _make_paper(h: int, w: int = W) -> Image.Image:
     for y in range(28 * k, h * k - 20 * k, 28 * k):
         cx = 17 * k
         d.ellipse([cx - hr, y - hr, cx + hr, y + hr], fill=(40, 16, 14, 220))
+    over = over.resize((w, h), Image.Resampling.LANCZOS)
+    return Image.alpha_composite(img, over).convert("RGB")
+
+
+def _make_dark_paper(h: int, w: int = W) -> Image.Image:
+    """Dark mode: a dark slate background with faint ruled lines and a darker stitched binding."""
+    import numpy as np
+    rng = np.random.default_rng(17)
+    base = np.empty((h, w, 3), dtype=np.float32)
+    base[:] = (22, 26, 34)  # #161A22
+    blot = rng.normal(0, 1, (h // 8 + 1, w // 8 + 1)).astype(np.float32)
+    blot = (blot - blot.min()) / (np.ptp(blot) + 1e-6) * 255
+    b = np.asarray(Image.fromarray(blot.astype(np.uint8), "L").resize((w, h), Image.Resampling.BICUBIC),
+                   dtype=np.float32) - 128
+    base += (b * 0.025)[..., None]
+    base += rng.normal(0, 1.6, (h, w, 1))
+    yy, xx = np.ogrid[:h, :w]  # gentle vignette toward the edges
+    r = np.sqrt(((xx - w / 2) / (w * 0.85)) ** 2 + ((yy - h * 0.46) / (h * 0.9)) ** 2)
+    f = np.clip(1 - 0.30 * np.clip(r - 0.45, 0, 1) ** 1.15, 0, 1)[..., None]
+    base = base * f + np.array([12, 14, 19]) * (1 - f)
+    img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+
+    k = 2
+    over = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(over)
+    for y in range(40 * k, h * k, 36 * k):
+        d.line([(54 * k, y), (w * k - 36 * k, y)], fill=(150, 162, 184, 22), width=k)
+    bw = _bind(w) * k
+    for x in range(bw):
+        t = x / (bw - 1)
+        d.line([(x, 0), (x, h * k)], fill=(int(34 - 10 * t), int(39 - 11 * t), int(50 - 13 * t), 255))
+    d.line([(bw, 0), (bw, h * k)], fill=(120, 132, 156, 80), width=2 * k)
+    hr = int(2.4 * k)
+    for y in range(28 * k, h * k - 20 * k, 28 * k):
+        cx = 17 * k
+        d.ellipse([cx - hr, y - hr, cx + hr, y + hr], fill=(8, 9, 12, 230))
     over = over.resize((w, h), Image.Resampling.LANCZOS)
     return Image.alpha_composite(img, over).convert("RGB")
 
@@ -228,13 +311,13 @@ def _header(img, length: int | None, sub: str | None = "Shorter words are fine",
     tw = tf.getlength("Nota") / S
     tally_w, gap = 34, 28
     left = cx - (tally_w + gap + tw) / 2
-    _tally(img, left + 4, y0 + 10, 38, SEAL, 2.6)
-    _text(img, (left + tally_w + gap, y0), "Nota", tf, INK, "lm")
+    _tally(img, left + 4, y0 + 10, 38, C("SEAL"), 2.6)
+    _text(img, (left + tally_w + gap, y0), "Nota", tf, C("INK"), "lm")
     if length:
         label = f"{length} LETTERS" + (f"  \u00b7  ROOM {room}" if room else "")
-        _tracked(img, (cx, y0 + 86), label, serif(18), MUTED, 4.2)
+        _tracked(img, (cx, y0 + 86), label, serif(18), C("MUTED"), 4.2)
     if sub:
-        _text(img, (cx, y0 + 126), sub, italic(24), DIM)
+        _text(img, (cx, y0 + 126), sub, italic(24), C("DIM"))
 
 
 def _players_strip(img, players: list[dict], cy: float, w: int | None = None, bind: int | None = None,
@@ -259,9 +342,10 @@ def _players_strip(img, players: list[dict], cy: float, w: int | None = None, bi
     d = ImageDraw.Draw(img)
     for p, name, f, w in items:
         d.ellipse([x * S, (cy - 8) * S, (x + 16) * S, (cy + 8) * S], fill=_hex(p["color"]))
-        _text(img, (x + 24, cy), name, f, SEAL if p.get("turn") else MUTED, "lm")
+        _text(img, (x + 24, cy), name, f, C("SEAL") if p.get("turn") else C("MUTED"), "lm")
         if p.get("turn"):
-            d.line([((x + 24) * S, (cy + 17) * S), ((x + 24 + w) * S, (cy + 17) * S)], fill=SEAL, width=int(2.4 * S))
+            d.line([((x + 24) * S, (cy + 17) * S), ((x + 24 + w) * S, (cy + 17) * S)], fill=C("SEAL"),
+                   width=int(2.4 * S))
         x += 24 + w + gap
 
 
@@ -269,38 +353,51 @@ def _footer(img, h, hint="type any word  \u00b7  vote cancel", cx: float | None 
     cx = CX if cx is None else cx
     if tight:
         if hint:
-            _text(img, (cx, h - 72), hint, italic(22), MUTED)
-        _text(img, (cx, h - 28), COPYRIGHT, serif(14, "Regular"), (130, 106, 78, 255))
+            _text(img, (cx, h - 70), hint, italic(FOOTER_HINT_PX), C("MUTED"))
+        _text(img, (cx, h - 26), COPYRIGHT, serif(FOOTER_COPY_PX, "Regular"), C("COPYRIGHT"))
         return
     if hint:
-        _text(img, (cx, h - 110), hint, italic(21), MUTED)
-    _text(img, (cx, h - 44), COPYRIGHT, serif(13, "Regular"), (130, 106, 78, 255))
+        _text(img, (cx, h - 110), hint, italic(21), C("MUTED"))
+    _text(img, (cx, h - 44), COPYRIGHT, serif(13, "Regular"), C("COPYRIGHT"))
+
+
+FOOTER_HINT_PX = 38       # board footer hint (was 22): readable on a phone without zooming
+FOOTER_COPY_PX = 18       # board copyright line (was 14)
 
 
 def _tile(L: Layers, box, letter=None, font=None, radius=5):
     if letter is None:
-        L.rr(box, radius, fill=(255, 250, 236, 40), outline=EMPTY_EDGE, width=1.4)
+        L.rr(box, radius, fill=C("EMPTY_FILL"), outline=C("EMPTY_EDGE"), width=1.4)
         return
-    L.shadow_box(box, radius)
-    L.solid_rr(box, radius, TILE, TILE_EDGE, 1.8)
+    L.shadow_box(box, radius, color=C("SHADOW"))
+    L.solid_rr(box, radius, C("TILE"), C("TILE_EDGE"), 1.8)
     cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2 - 1
-    L.after.append(lambda img: _text(img, (cx, cy), letter, font, INK))
+    ink = C("INK")
+    L.after.append(lambda img: _text(img, (cx, cy), letter, font, ink))
 
 
 def _blank(L: Layers, box, radius=5):
     x0, y0, x1, y1 = box
-    L.rr(box, radius, fill=(255, 250, 236, 50), outline=(140, 110, 78, 90), width=1.2)
+    L.rr(box, radius, fill=C("BLANK_FILL"), outline=C("BLANK_EDGE"), width=1.2)
+    line = C("BLANK_LINE")
     yl = y1 - max(6, (y1 - y0) * 0.1)
     inset = max(5, (x1 - x0) * 0.08)
     tick = max(6, (y1 - y0) * 0.1)
     for seg in ([(x0 + inset, yl), (x1 - inset, yl)], [(x0 + inset, yl - tick), (x0 + inset, yl)],
                 [(x1 - inset, yl - tick), (x1 - inset, yl)]):
-        L.od.line([(x * S, y * S) for x, y in seg], fill=INK, width=int(2.2 * S))
+        L.od.line([(x * S, y * S) for x, y in seg], fill=line, width=int(2.2 * S))
 
 
 def _finish(img: Image.Image, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     out = img.convert("RGB").reduce(S)  # S x S box average = the supersampling filter
+    if out.width == BOARD_W and BOARD_OUT_W != BOARD_W:  # boards: 1920 -> 1080 wide, same proportions
+        out = out.resize((BOARD_OUT_W, round(out.height * BOARD_OUT_W / BOARD_W)), Image.Resampling.LANCZOS)
+        if path.suffix == ".png":
+            out.save(path, "PNG", compress_level=1)
+        else:
+            out.save(path, "JPEG", quality=88, subsampling=0, optimize=True)
+        return path
     if path.suffix == ".png":
         out.save(path, "PNG", compress_level=1)
     else:
@@ -319,9 +416,10 @@ SECRET_MIN_TILE = 150     # the hidden-word slots shrink with the guesses but ne
 CLUE_MIN_PX = 72          # clue numbers stay at least this big
 SECRET_TOP = 280
 FOOTER_H = 100
-COMPACT_PX = 34           # size of the compact "WORD A-B" lines
-COMPACT_LINE_H = 50
-COMPACT_PAD = 30          # room under the last compact line (it holds a thin rule)
+EMPTY_FOOTER_GAP = 10   # space between the empty-board explainer and the footer hint
+COMPACT_PX = 48           # size of the compact "WORD A-B" lines (was 34): readable on a phone
+COMPACT_LINE_H = 68       # line pitch grows with the text (was 50)
+COMPACT_PAD = 34          # room under the last compact line (it holds a thin rule)
 COL_GUTTER = 24
 TWO_MIN_TILE = 64         # two columns show only a colour dot per row, so tiles may shrink a bit further
 TWO_DOT_W = 44            # two columns: room left of the tiles for the player's colour dot
@@ -442,7 +540,11 @@ def board_layout(n: int, rows: list[dict]) -> dict:
                 "h": height(t, cols, per_col, compact_h), "t0": t0}
 
     if N == 0:
-        return finish(1, t0, 0, [])
+        out = finish(1, t0, 0, [])
+        # the "No guesses yet" explainer runs down to about first + 215: keep it clear of the (larger) footer hint
+        need = out["first"] + 215 + EMPTY_FOOTER_GAP + FOOTER_H
+        out["h"] = max(out["h"], -(-need // 60) * 60)
+        return out
     t = pick(1, N, t0, 0)
     if t is not None:
         return finish(1, t, 0, [])
@@ -484,7 +586,7 @@ def render_board(spec: dict, path: Path) -> Path:
     if players:
         _players_strip(img, players, 236, w=w, bind=bind, cx=cx)
     d = ImageDraw.Draw(img)
-    d.line([((bind + 28) * S, 274 * S), ((w - 28) * S, 274 * S)], fill=(120, 86, 54, 110), width=int(1.25 * S))
+    d.line([((bind + 28) * S, 274 * S), ((w - 28) * S, 274 * S)], fill=C("RULE"), width=int(1.25 * S))
 
     two = _two_col_geometry(n)
     span_c = G["tiles_x"] + G["tiles_w"] / 2
@@ -526,57 +628,57 @@ def render_board(spec: dict, path: Path) -> Path:
             parts = []
             for i, r in enumerate(line):
                 if i:
-                    parts.append((sep, MUTED))
-                parts.append((r["word"] + " ", INK))
-                parts.append((f"{r['a']}\u2013{r['b']}", SEAL))
+                    parts.append((sep, C("MUTED")))
+                parts.append((r["word"] + " ", C("INK")))
+                parts.append((f"{r['a']}\u2013{r['b']}", C("SEAL")))
             x = cx - sum(f.getlength(tx) / S for tx, _ in parts) / 2
             for tx, col in parts:
                 _text(img, (x, y), tx, f, col, "lm")
                 x += f.getlength(tx) / S
             y += COMPACT_LINE_H
         ry = first - COMPACT_PAD / 2 - 4
-        d.line([((bind + 60) * S, ry * S), ((w - 60) * S, ry * S)], fill=(120, 86, 54, 90), width=int(1.25 * S))
+        d.line([((bind + 60) * S, ry * S), ((w - 60) * S, ry * S)], fill=C("RULE_SOFT"), width=int(1.25 * S))
     if cols == 2 and shown:
         d.line([(two["mid"] * S, (first - 10) * S), (two["mid"] * S, (first + per_col * pitch - 8) * S)],
-               fill=(120, 86, 54, 80), width=int(1.25 * S))
+               fill=C("RULE_MID"), width=int(1.25 * S))
     if not shown and not k:
         y = first + 10
-        _text(img, (cx, y), "No guesses yet. Type any word.", italic(34, 460), MUTED)
-        _text(img, (cx, y + 90), "Every guess gets a clue  A\u2013B", serif(26), INK)
-        _text(img, (cx, y + 132), "A = letters in common   \u00b7   B = of those, in the same slot", italic(24), DIM)
-        _text(img, (cx, y + 190), "e.g. vs WATER:   PLAY 1\u20130   \u00b7   WA 2\u20132", italic(24), DIM)
+        _text(img, (cx, y), "No guesses yet. Type any word.", italic(34, 460), C("MUTED"))
+        _text(img, (cx, y + 90), "Every guess gets a clue  A\u2013B", serif(26), C("INK"))
+        _text(img, (cx, y + 132), "A = letters in common   \u00b7   B = of those, in the same slot", italic(24), C("DIM"))
+        _text(img, (cx, y + 190), "e.g. vs WATER:   PLAY 1\u20130   \u00b7   WA 2\u20132", italic(24), C("DIM"))
     for i, r in enumerate(shown):
-        C = colgeo[i // per_col]
+        CG = colgeo[i // per_col]
         top = first + (i % per_col) * pitch
         row_cy = top + t / 2
         if cols == 1:
-            name = _fit(r["player"], nf, C["name_w"] - 40)
-            right = C["name_right"]
+            name = _fit(r["player"], nf, CG["name_w"] - 40)
+            right = CG["name_right"]
             with_tag = show_call and r["kind"] == "call"
             name_cy = row_cy - (10 if with_tag else 0)
-            _text(img, (right, name_cy), name, nf, MUTED, "rm")
+            _text(img, (right, name_cy), name, nf, C("MUTED"), "rm")
             dx = right - nf.getlength(name) / S - 18
             ImageDraw.Draw(img).ellipse([(dx - dot) * S, (name_cy - dot) * S, (dx + dot) * S, (name_cy + dot) * S],
                                         fill=_hex(r["color"]))
             if with_tag:
-                _tracked_right(img, right, row_cy + 20, "CALL", tagf, SEAL, 2.5)
+                _tracked_right(img, right, row_cy + 20, "CALL", tagf, C("SEAL"), 2.5)
         elif players and r.get("color"):
             # two columns: just the colour dot, a fixed gap left of this row's first tile
-            dx = max(C["tiles_x0"] - 14 - dot, C["x0"] + dot + 2)
+            dx = max(CG["tiles_x0"] - 14 - dot, CG["x0"] + dot + 2)
             ImageDraw.Draw(img).ellipse([(dx - dot) * S, (row_cy - dot) * S, (dx + dot) * S, (row_cy + dot) * S],
                                         fill=_hex(r["color"]))
         for c in range(n):
-            x0 = C["tiles_x0"] + c * (t + gap)
+            x0 = CG["tiles_x0"] + c * (t + gap)
             letter = r["word"][c] if c < len(r["word"]) else None
             _tile(L, (x0, top, x0 + t, top + t), letter, lf, radius=rad)
         clue = f"{r['a']}\u2013{r['b']}"
         clue_f = cf
         if cols == 2:  # keep a wide clue ("10–10") inside its column
             px = min(110, max(t * 0.55, CLUE_MIN_PX), pitch * 0.62)
-            while px > 30 and clue_f.getlength(clue) / S > C["clue_w"] - 12:
+            while px > 30 and clue_f.getlength(clue) / S > CG["clue_w"] - 12:
                 px -= 2
                 clue_f = title_font(px, 700)
-        _text(img, (C["clue_c"], row_cy - 2), clue, clue_f, SEAL)
+        _text(img, (CG["clue_c"], row_cy - 2), clue, clue_f, C("SEAL"))
     img = L.flatten(img)
     _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"), cx=cx, tight=True)
     return _finish(img, path)
@@ -610,14 +712,14 @@ def _stamp(img, text, center, angle, px=54):
     lw, lh = int(tw + 2 * pad), int(px * S * 1.75)
     layer = Image.new("RGBA", (lw + 20, lh + 20), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    d.rounded_rectangle([10, 10, 10 + lw, 10 + lh], radius=10 * S, outline=SEAL[:3] + (215,), width=5 * S)
+    d.rounded_rectangle([10, 10, 10 + lw, 10 + lh], radius=10 * S, outline=C("SEAL")[:3] + (215,), width=5 * S)
     _x, _y = 10 + lw / 2, 10 + lh / 2
     widths = [f.getlength(c) for c in text]
     tr = 6 * S
     total = sum(widths) + tr * (len(text) - 1)
     x = _x - total / 2
     for c, wd in zip(text, widths):
-        d.text((x, _y), c, font=f, fill=SEAL[:3] + (215,), anchor="lm")
+        d.text((x, _y), c, font=f, fill=C("SEAL")[:3] + (215,), anchor="lm")
         x += wd + tr
     # worn ink: knock out speckles
     import numpy as np
@@ -634,21 +736,21 @@ def render_winner(spec: dict, path: Path) -> Path:
     h = MIN_H
     img = _paper(h)
     _header(img, None, None)
-    _text(img, (CX, 350), "Called it!", title_font(88, 700), INK)
+    _text(img, (CX, 350), "Called it!", title_font(88, 700), C("INK"))
     nf = italic(38, 480)
     name = _fit(spec["player"], nf, 640)
     nw = nf.getlength(name) / S
     x0 = CX - (nw + 36) / 2
     ny = 448
     ImageDraw.Draw(img).ellipse([x0 * S, (ny - 12) * S, (x0 + 24) * S, (ny + 12) * S], fill=_hex(spec["color"]))
-    _text(img, (x0 + 36, ny), name, nf, MUTED, "lm")
+    _text(img, (x0 + 36, ny), name, nf, C("MUTED"), "lm")
     img, t = _word_tiles(img, spec["word"], 540)
     py = 540 + t + 150
-    _text(img, (CX, py), f"+{spec['points']}", title_font(150, 700), SEAL)
-    _tracked(img, (CX, py + 108), "POINTS", serif(20), MUTED, 6)
+    _text(img, (CX, py), f"+{spec['points']}", title_font(150, 700), C("SEAL"))
+    _tracked(img, (CX, py + 108), "POINTS", serif(20), C("MUTED"), 6)
     n, p, pl = len(spec["word"]), spec["probes"], spec.get("players", 1)
     line = f"{n} letters  \u00b7  {p} guess{'es' if p != 1 else ''}  \u00b7  {pl} player{'s' if pl != 1 else ''}"
-    _text(img, (CX, py + 178), line, italic(28), DIM)
+    _text(img, (CX, py + 178), line, italic(28), C("DIM"))
     _footer(img, h, spec.get("hint", "type new game to play again"))
     return _finish(img, path)
 
@@ -657,18 +759,18 @@ def render_cancelled(spec: dict, path: Path) -> Path:
     h = MIN_H
     img = _paper(h)
     _header(img, None, None)
-    _text(img, (CX, 360), "The word was", italic(42, 450), MUTED)
+    _text(img, (CX, 360), "The word was", italic(42, 450), C("MUTED"))
     img, t = _word_tiles(img, spec["word"], 430)
     y = 430 + t + 150
     img = _stamp(img, "CANCELLED", (CX, y), 5, px=58)
     v, a = spec["votes"], spec["active"]
-    _text(img, (CX, y + 120), f"by vote  \u00b7  {v} of {a} active player{'s' if a != 1 else ''}", italic(30, 450), MUTED)
+    _text(img, (CX, y + 120), f"by vote  \u00b7  {v} of {a} active player{'s' if a != 1 else ''}", italic(30, 450), C("MUTED"))
     pr = spec["probes"]
-    _text(img, (CX, y + 170), f"{pr} guess{'es' if pr != 1 else ''} made", italic(26), DIM)
+    _text(img, (CX, y + 170), f"{pr} guess{'es' if pr != 1 else ''} made", italic(26), C("DIM"))
     note = spec.get("note", "Type new game to play again.")
     nf = italic(30, 480)
     if nf.getlength(note) <= 900 * S or " " not in note:
-        _text(img, (CX, y + 270), note, nf, SEAL)
+        _text(img, (CX, y + 270), note, nf, C("SEAL"))
     else:  # a long note wraps onto two centred lines instead of running off the page
         words, lines, cur = note.split(" "), [], ""
         for w in words:
@@ -681,7 +783,7 @@ def render_cancelled(spec: dict, path: Path) -> Path:
         lines.append(cur)
         top = y + 270 - 20 * (len(lines) - 1)
         for i, ln in enumerate(lines):
-            _text(img, (CX, top + 40 * i), ln, nf, SEAL)
+            _text(img, (CX, top + 40 * i), ln, nf, C("SEAL"))
     _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"))
     return _finish(img, path)
 
@@ -796,6 +898,23 @@ def render_invite(spec: dict, path: Path) -> Path:
     return path
 
 
+def _themed(fn):
+    """Draw board / winner / cancelled pictures in the spec's theme ("dark" or light by default)."""
+    def draw(spec: dict, path: Path) -> Path:
+        token = _theme.set(theme_of(spec))
+        try:
+            return fn(spec, path)
+        finally:
+            _theme.reset(token)
+    draw.__name__ = fn.__name__
+    draw.__doc__ = fn.__doc__
+    return draw
+
+
+render_board = _themed(render_board)
+render_winner = _themed(render_winner)
+render_cancelled = _themed(render_cancelled)
+
 RENDERERS = {"board": render_board, "winner": render_winner, "cancelled": render_cancelled,
              "invite": render_invite}
 
@@ -804,6 +923,8 @@ def image_path(chat_key: str, spec: dict) -> Path:
     tag = {"board": f"board-{len(spec.get('rows', []))}"}.get(spec["kind"], spec["kind"])
     if spec.get("tag"):
         tag += f"-{spec['tag']}"
+    if theme_of(spec) == "dark" and spec["kind"] != "invite":
+        tag += "-dark"  # a theme switch never reuses the other theme's cached picture
     ext = "png" if spec["kind"] == "invite" else IMAGE_FORMAT  # the invite card is always a small PNG
     return renders_dir() / chat_key / f"{spec['game']}-{tag}.{ext}"
 

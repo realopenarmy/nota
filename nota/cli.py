@@ -33,6 +33,10 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*not\s+now\s*[.!]*\s*$", re.I), "not_now"),
     # family-friendly mode: "family on" / "family off" anywhere in a room; bare "family" only outside a round
     (re.compile(r"^\s*family\s+(on|off)\s*[.!]*\s*$", re.I), "family_set"),
+    # dark mode (off by default, per chat): "dark mode" / "light mode" always switch it; bare "dark" / "light"
+    # switch it too, except during an active round of that word's length (4 for dark, 5 for light), where they
+    # are guesses
+    (re.compile(r"^\s*(dark|light)[\s-]+mode\s*[.!]*\s*$", re.I), "theme_set"),
     (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
     # one-tap buttons: "Leave OLD and join NEW" (invite while in another room), "Leave and open my own room"
     (re.compile(r"^\s*leave\s+and\s+join\s+(?:room\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "leave_and_join"),
@@ -97,7 +101,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
         m = rx.match(text)
         if m:
             extra = m.group(1) if cmd in ("shared_new", "shared_new_confirm", "shared_join", "new", "invite",
-                                          "leave_and_join", "leave_and_open", "family_set") else None
+                                          "leave_and_join", "leave_and_open", "family_set", "theme_set") else None
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
@@ -188,10 +192,105 @@ def _solo_active(chat: str) -> bool:
         return bool(game.active_game(st))
 
 
+# ---------- dark mode (per chat, off by default) ----------
+
+THEME_WORD_LENGTH = {"dark": 4, "light": 5}  # bare word is a guess only in an active round of this length
+
+
+def chat_theme(chat: str) -> str:
+    with locked_chat(chat) as st:
+        return "dark" if st.get("theme") == "dark" else "light"
+
+
+def _active_round_length(chat: str) -> tuple[int | None, dict | None]:
+    """Length of the active round this chat is playing (solo or shared), or None outside a round.
+    Returns (length, error result) when a shared room's state can't be read."""
+    if shared.current_room(chat):
+        try:
+            rec, body, alt = shared._act(chat, "state")
+        except shared.ServerError:
+            return None, {"status": "error", "renders": [],
+                          "message": "Couldn't reach the Nota server. Try again in a moment."}
+        if body is None:
+            return None, None  # the room is gone: no round is running
+        st = body["state"]
+        return (int(st["length"]) if st.get("status") == "active" and st.get("length") else None), None
+    with locked_chat(chat) as st:
+        g = game.active_game(st)
+        return (len(g["secret"]) if g else None), None
+
+
+def _theme_board(chat: str) -> list[dict]:
+    """The current board picture spec, if a round is running, so the switch shows the new look right away."""
+    if shared.current_room(chat):
+        try:
+            res = shared.status(chat)
+        except shared.ServerError:
+            return []
+        return [r for r in res.get("renders", []) if r.get("kind") == "board"] if res.get("status") == "board" else []
+    with locked_chat(chat) as st:
+        if game.active_game(st):
+            return list(game.board(st).get("renders", []))
+    return []
+
+
+def set_theme(chat: str, theme: str) -> dict:
+    theme = "dark" if theme == "dark" else "light"
+    with locked_chat(chat) as st:
+        before = "dark" if st.get("theme") == "dark" else "light"
+        if theme == "dark":
+            st["theme"] = "dark"
+        else:
+            st.pop("theme", None)
+    if theme == "dark":
+        msg = "Dark mode is on. Your boards use the dark theme. Type light mode to switch back."
+    else:
+        msg = "Light mode is on. Your boards use the light paper theme."
+    if before == theme:
+        msg = f"{'Dark' if theme == 'dark' else 'Light'} mode is already on."
+    return {"status": "theme_set", "message": msg, "theme": theme, "renders": _theme_board(chat)}
+
+
+def _theme_request(cmd: str, word: str | None, chat: str) -> tuple[str | None, dict | None]:
+    """Which theme this message asks for, if it is a dark-mode command. Returns (theme or None, error)."""
+    if cmd == "theme_set":
+        return (word or "").lower(), None
+    if cmd == "bare" and (word or "").lower() in THEME_WORD_LENGTH:
+        w = (word or "").lower()
+        length, err = _active_round_length(chat)
+        if err is not None:
+            return None, err
+        if length == THEME_WORD_LENGTH[w]:
+            return None, None  # an active round of that length: it's a guess
+        return w, None
+    return None, None
+
+
+def _solo_seen(chat: str, msg_id: str | None) -> dict | None:
+    if not msg_id:
+        return None
+    with locked_chat(chat) as st:
+        return (st.get("seen") or {}).get(msg_id)
+
+
+def _solo_seen_put(chat: str, msg_id: str | None, res: dict) -> None:
+    if not msg_id:
+        return
+    with locked_chat(chat) as st:
+        seen = st.setdefault("seen", {})
+        seen[msg_id] = res
+        if len(seen) > game.SEEN_CAP:
+            for k in list(seen)[: len(seen) - game.SEEN_CAP]:
+                del seen[k]
+
+
 def finish(res: dict, chat: str, cmd: str) -> dict:
     res = shared.with_catch_up(chat, res)
     key = chat_key(chat)
     specs = res.get("renders", [])
+    if specs:
+        theme = chat_theme(chat)  # this chat's dark-mode preference, for solo and shared pictures alike
+        specs = [dict(sp, theme=theme) if sp.get("kind") in ("board", "winner", "cancelled") else sp for sp in specs]
     if specs:
         from . import render  # PIL/numpy only when there is a picture to draw
         images = [str(render.render(key, spec)) for spec in specs]
@@ -227,6 +326,22 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
     if cmd == "help":
         return finish(game.help_text(), chat, "help")
     in_room = shared.current_room(chat) is not None
+    if cmd == "theme_set" or (cmd == "bare" and (word or "").lower() in THEME_WORD_LENGTH):
+        prior = (shared.seen_get(chat, msg_id) if in_room else _solo_seen(chat, msg_id)) if msg_id else None
+        if prior is not None:
+            return finish(dict(prior, duplicate=True), chat, cmd)
+        theme, err = _theme_request(cmd, word, chat)
+        if err is not None:
+            return finish(err, chat, cmd)
+        if theme is not None:
+            res = set_theme(chat, theme)
+            if msg_id:
+                if in_room:
+                    shared.seen_put(chat, msg_id, res)
+                else:
+                    _solo_seen_put(chat, msg_id, res)
+            return finish(res, chat, cmd)
+        # otherwise fall through: bare "dark" / "light" is a guess in an active round of its own length
     if cmd == "join_invite":
         if in_room:
             cmd, word = "bare", "JOIN"  # in a room, a lone "join" is just a word, as before

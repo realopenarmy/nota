@@ -6,6 +6,9 @@ from PIL import Image
 from nota import render
 from nota.render import italic, _fit
 
+# boards are laid out on the 1920 grid and saved 1080 px wide
+OUT_MAX_H = round(render.MAX_PAPER_H * render.BOARD_OUT_W / render.BOARD_W)
+
 
 def _row(player, word, a, b, kind="probe", color="#FF573E"):
     return {"player": player, "word": word.upper(), "a": a, "b": b, "kind": kind, "color": color}
@@ -13,7 +16,7 @@ def _row(player, word, a, b, kind="probe", color="#FF573E"):
 
 def test_geometry_spans_the_wide_card():
     assert render.W == 1080
-    assert render.BOARD_W == 1920
+    assert render.BOARD_W == 1920 and render.BOARD_OUT_W == 1080
     g6 = render._geometry(6)
     assert g6["tile"] >= 180  # was 88 on the 1080 card, then 104
     assert g6["clue_x"] + g6["clue_w"] >= render.BOARD_W - 40  # clues sit near the right edge
@@ -43,9 +46,8 @@ def test_board_is_a_wide_notebook(tmp_path):
     path = tmp_path / "board.png"
     render.render_board({"kind": "board", "game": "t", "length": 6, "rows": rows}, path)
     with Image.open(path) as im:
-        assert im.width == render.BOARD_W
-        assert im.height % 60 == 0
-        assert im.height <= render.MAX_PAPER_H
+        assert im.width == render.BOARD_OUT_W
+        assert im.height <= OUT_MAX_H
         # A typical 6-row game should fill a phone bubble: near-square, not a tall portrait
         assert im.width / im.height >= 0.85
 
@@ -56,9 +58,8 @@ def test_short_and_long_words_and_shared_boards(tmp_path):
         rows = [_row("Ada", word[:n], 1, 0, "call")]
         render.render_board({"kind": "board", "game": "t", "length": n, "rows": rows}, path)
         with Image.open(path) as im:
-            assert im.width == render.BOARD_W
-            assert im.height % 60 == 0
-            assert im.height <= render.MAX_PAPER_H
+            assert im.width == render.BOARD_OUT_W
+            assert im.height <= OUT_MAX_H
 
     from nota.game import PALETTE
     for count in (3, 8):
@@ -68,7 +69,7 @@ def test_short_and_long_words_and_shared_boards(tmp_path):
         render.render_board({"kind": "board", "game": "t", "length": 6, "rows": rows,
                              "players": players, "room": "K7P3"}, path)
         with Image.open(path) as im:
-            assert im.width == render.BOARD_W
+            assert im.width == render.BOARD_OUT_W
 
 
 def test_cards_stay_portrait(tmp_path):
@@ -100,10 +101,9 @@ def test_long_board_shows_every_guess_and_keeps_the_footer(tmp_path):
     path = tmp_path / "long.png"
     render.render_board({"kind": "board", "game": "t", "length": 9, "rows": rows}, path)
     with Image.open(path) as im:
-        assert im.width == render.BOARD_W
-        assert im.height % 60 == 0
-        assert im.height <= render.MAX_PAPER_H
-        assert im.height >= 2400  # fifteen rows need nearly the whole height
+        assert im.width == render.BOARD_OUT_W
+        assert im.height <= OUT_MAX_H
+        assert im.height >= round(2400 * render.BOARD_OUT_W / render.BOARD_W)  # fifteen rows need nearly the whole height
 
 
 # ---------- board layout: every guess is on the board ----------
@@ -203,7 +203,7 @@ def test_render_draws_all_guesses_and_no_fold_text(tmp_path):
         path = tmp_path / f"b{n}-{k}.png"
         render.render_board({"kind": "board", "game": "t", "length": n, "rows": _rows(n, k)}, path)
         with Image.open(path) as im:
-            assert im.width == render.BOARD_W and im.height % 60 == 0 and im.height <= render.MAX_PAPER_H
+            assert im.width == render.BOARD_OUT_W and im.height <= OUT_MAX_H
 
 
 def test_call_tag_and_clue_size_rules():

@@ -26,7 +26,7 @@ def test_simulation_end_to_end(tmp_path):
     for p in pngs:
         with Image.open(p) as im:
             if "-board-" in p.name:
-                assert im.width == R.BOARD_W
+                assert im.width == R.BOARD_OUT_W
             else:
                 assert im.width == 1080
     assert (tmp_path / "samples" / "avatar.png").exists()
