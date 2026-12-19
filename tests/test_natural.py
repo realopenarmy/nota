@@ -438,3 +438,141 @@ def test_docs_describe_the_new_commands():
     for name in ("PLAYBOOK.md", "GUIDE.md", "README.md"):
         text = (root / name).read_text()
         assert "Did you mean leave?" in text and "Rematch" in text and "multiplayer" in text, name
+
+
+# ---------- solo phrasings & solo-from-room confirmation ----------
+
+@pytest.mark.parametrize("text,length", [
+    ("play solo", None), ("Play solo!", None), ("solo game", None), ("new solo game", None),
+    ("new solo game 5", "5"), ("play solo 6", "6"), ("start new game solo", None),
+    ("start new game. solo", None), ("Start new game. Solo 7", "7"), ("start a new solo game", None),
+])
+def test_solo_phrasings_parse(text, length):
+    assert cli.parse(text) == ("solo", length)
+
+
+def test_bare_solo_parses_as_solo_bare_and_button_value_parses():
+    assert cli.parse("solo") == ("solo_bare", None)
+    assert cli.parse("Solo!") == ("solo_bare", None)
+    assert cli.parse("leave and play solo") == ("leave_play_solo", None)
+    assert cli.parse("leave and play solo 5") == ("leave_play_solo", "5")
+    assert cli.parse("soloist") == ("bare", "soloist")
+
+
+def _solo_len():
+    from nota.store import locked_chat
+    with locked_chat("main") as st:
+        return len(st["game"]["secret"])
+
+
+@pytest.mark.parametrize("text,length", [("play solo", None), ("solo game", None), ("new solo game 5", 5),
+                                         ("play solo 6", 6), ("start new game solo", None),
+                                         ("start new game. solo", None), ("solo", None)])
+def test_solo_phrasings_start_a_solo_game_outside_a_room(fake, text, length):
+    r = say(text)
+    assert r["status"] == "started" and r["images"]
+    if length:
+        assert r["length"] == length
+    assert fake.calls == []
+
+
+def test_solo_phrasing_during_an_active_solo_game_behaves_like_new_game(fake):
+    cli.run("new", "main", "Ana", secret="PLANET")
+    a = say("play solo")
+    b = say("new game")
+    assert a["status"] == b["status"] == "game_active"
+    assert a["message"] == b["message"]
+    assert _solo_len() == 6
+
+
+def test_bare_solo_in_an_active_4_letter_solo_game_is_a_guess(fake):
+    cli.run("new", "main", "Ana", secret="SOLO")
+    r = say("solo")
+    assert r["status"] == "won" and r["word"] == "SOLO"
+
+
+def test_bare_solo_in_a_4_letter_solo_game_wrong_guess(fake):
+    cli.run("new", "main", "Ana", secret="PLAN")
+    r = say("solo")
+    assert r["status"] == "wrong_call"
+
+
+def test_bare_solo_after_a_solo_game_starts_a_new_one(fake):
+    cli.run("new", "main", "Ana", secret="PLANET")
+    say("planet")
+    r = say("solo")
+    assert r["status"] == "started"
+
+
+@pytest.mark.parametrize("where", [LOBBY, OVER, dict(status="active", length=6)])
+@pytest.mark.parametrize("text", ["solo", "play solo", "solo game", "new solo game", "start new game solo",
+                                  "start new game. solo"])
+def test_solo_commands_in_a_room_ask_before_leaving(fake, where, text):
+    open_room(fake)
+    room_state(fake, **where)
+    r = say(text)
+    assert r["status"] == "confirm_solo"
+    assert r["message"] == "You're still in K7P3. Leave K7P3 to play solo?"
+    assert r["question"] == "Leave K7P3 to play solo?"
+    assert r["buttons"] == [{"label": "Leave K7P3 & play solo", "value": "leave and play solo"},
+                            {"label": "Stay in K7P3", "value": "stay"}]
+    assert "leave" not in fake.actions() and "guess" not in fake.actions()
+    assert shared.current_room("main") == "K7P3"
+
+
+def test_solo_confirm_keeps_the_named_length(fake):
+    open_room(fake)
+    room_state(fake, **LOBBY)
+    r = say("new solo game 5")
+    assert r["buttons"][0]["value"] == "leave and play solo 5"
+
+
+def test_bare_solo_in_an_active_4_letter_shared_round_is_a_guess(fake):
+    open_room(fake)
+    room_state(fake, status="active", length=4)
+    fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "kind": "call", "word": "SOLO",
+                                   "a": 1, "b": 0, "next": "Ben", "state": state(length=4)})
+    r = say("solo")
+    assert r["status"] != "confirm_solo"
+    assert any(p.endswith("/guess") and b.get("word") == "solo" for p, b in fake.calls)
+    # explicit phrasing still asks, even in a 4-letter round
+    fake.calls.clear()
+    assert say("play solo")["status"] == "confirm_solo"
+
+
+def test_stay_button_keeps_the_room(fake):
+    open_room(fake)
+    room_state(fake, **OVER)
+    say("play solo")
+    r = say("stay")
+    assert r["status"] == "stay" and shared.current_room("main") == "K7P3"
+
+
+@pytest.mark.parametrize("text,length", [("leave and play solo", None), ("leave and play solo 5", 5)])
+def test_leave_and_play_solo_leaves_then_starts_a_solo_game(fake, text, length):
+    open_room(fake)
+    room_state(fake, **OVER)
+    fake.replies["leave"] = (200, {"ok": True, "status": "left"})
+    r = say(text)
+    assert "leave" in fake.actions()
+    assert shared.current_room("main") is None
+    assert r["status"] == "started" and r["message"].startswith("Left K7P3. New game!")
+    assert r["images"]
+    if length:
+        assert r["length"] == length
+
+
+def test_leave_and_play_solo_outside_a_room_just_starts_solo(fake):
+    r = say("leave and play solo")
+    assert r["status"] == "started" and not r["message"].startswith("Left")
+    assert fake.calls == []
+
+
+def test_leave_and_play_solo_when_leaving_fails_keeps_the_room(fake, monkeypatch):
+    open_room(fake)
+    def boom(*a, **k):
+        raise shared.ServerError("down")
+    fake.replies["leave"] = boom
+    r = say("leave and play solo")
+    assert r["status"] == "error"
+    assert shared.current_room("main") == "K7P3"
