@@ -93,6 +93,27 @@ def test_solo_start_and_leave_are_still_words(fake):
     assert fake.calls == []  # never touched the server
 
 
+def test_new_room_message_explains_how_to_start(fake):
+    r = join_room(fake)
+    off = "" if shared.load_webhook() else " Turn alerts are off — type board to check."
+    assert r["message"].split("\n")[0] == ("Room K7P3 is open. Once a friend joins, type start (or start 5) "
+                                          "or just play your first word." + off)
+    assert r["question"] == "Room K7P3 is open." + off
+    assert r["buttons"] == [{"label": "Invite a friend", "value": "invite a friend"}]
+
+
+def test_new_room_with_a_length_message_explains_how_to_start(fake):
+    fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
+                                    "state": state(status="lobby", turn=None, length=5)})
+    r = say("new shared game 5")
+    off = "" if shared.load_webhook() else " Turn alerts are off — type board to check."
+    assert r["status"] == "shared_created"
+    assert r["message"].split("\n")[0] == ("Room K7P3 is open. 5 letters. Once a friend joins, type start "
+                                          "or just play your first word." + off)
+    assert r["question"] == "Room K7P3 is open." + off
+    assert r["buttons"] == [{"label": "Invite a friend", "value": "invite a friend"}]
+
+
 def test_create_saves_membership_and_routes_words(fake):
     r = join_room(fake)
     assert r["status"] == "shared_created" and r["message"].startswith("Room K7P3 is open.")

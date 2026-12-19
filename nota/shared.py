@@ -1116,10 +1116,13 @@ def create(chat: str, player: str, length: int | str | None = None, confirm: boo
             rec["name_handle"] = load_handle()["handle"]
     from .game import HELP_HINT
     alert = "" if load_webhook() else " Turn alerts are off — type board to check."
-    length_note = f" {n} letters." if n else ""
-    msg = f"Room {body['code']} is open.{length_note}{alert}"
+    start_hint = (f" {n} letters. Once a friend joins, type start or just play your first word." if n else
+                  " Once a friend joins, type start (or start 5) or just play your first word.")
+    msg = f"Room {body['code']} is open.{start_hint}{alert}"
+    # the button widget keeps the short question; the message carries the how-to-start line
+    question = f"Room {body['code']} is open.{alert}"
     return _res("shared_created", msg, room=body["code"], fingerprint=_fingerprint(st),
-                question=msg, buttons=invite_friend_button())
+                question=question, buttons=invite_friend_button())
 
 
 def join(chat: str, player: str, code_raw: str) -> dict:

@@ -322,7 +322,10 @@ FOOTER_H = 100
 COMPACT_PX = 34           # size of the compact "WORD A-B" lines
 COMPACT_LINE_H = 50
 COMPACT_PAD = 30          # room under the last compact line (it holds a thin rule)
-COL_NAME_W, COL_CLUE_W, COL_GUTTER = 250, 130, 24
+COL_GUTTER = 24
+TWO_MIN_TILE = 64         # two columns show only a colour dot per row, so tiles may shrink a bit further
+TWO_DOT_W = 44            # two columns: room left of the tiles for the player's colour dot
+TWO_CLUE_W = 132          # two columns: room right of the tiles for the clue (fits "10–10")
 SECRET_GAP = {1: 52, 2: 44}  # space between the secret slots and the first guess row
 CALL_TAG_MIN_TILE = 150   # below this size (or in two columns) the small CALL tag is dropped
 
@@ -356,14 +359,17 @@ def _gap2(t: float) -> float:
 
 
 def _two_col_geometry(n: int) -> dict:
-    """Two columns: left column top to bottom, then the right one. Each column's x ranges and the biggest tile."""
+    """Two columns: left column top to bottom, then the right one. Each column's x ranges and the biggest tile.
+
+    Each row shows only the player's colour dot (the legend at the top names the colours), not the full name,
+    so 3- to 10-letter words all fit side by side."""
     w, bind = BOARD_W, BOARD_BIND
     left0, right1 = bind + 20, w - 28
     mid = (left0 + right1) / 2
     cols = []
     for a0, a1 in ((left0, mid - COL_GUTTER), (mid + COL_GUTTER, right1)):
-        cols.append({"x0": a0, "x1": a1, "name_right": a0 + COL_NAME_W - 6,
-                     "tiles_x0": a0 + COL_NAME_W + 14, "tiles_x1": a1 - COL_CLUE_W - 18, "clue_c": a1 - COL_CLUE_W / 2})
+        cols.append({"x0": a0, "x1": a1, "tiles_x0": a0 + TWO_DOT_W, "tiles_x1": a1 - TWO_CLUE_W,
+                     "clue_c": a1 - TWO_CLUE_W / 2, "clue_w": TWO_CLUE_W})
     span = cols[0]["tiles_x1"] - cols[0]["tiles_x0"]
     t = 280
     while t > 8 and n * t + (n - 1) * _gap2(t) > span:
@@ -397,7 +403,7 @@ def board_layout(n: int, rows: list[dict]) -> dict:
     """How the guesses are laid out. Pure arithmetic on the word length and the rows.
 
     One column at today's tile size while every row fits under MAX_PAPER_H; then the tile shrinks in TILE_STEP
-    steps down to MIN_TILE; then two columns (only if tiles of at least MIN_TILE fit side by side); then the oldest
+    steps down to MIN_TILE; then two columns (only if tiles of at least TWO_MIN_TILE fit side by side); then the oldest
     "compact" guesses turn into text lines and the newest stay as tiles."""
     N = len(rows)
     G = _geometry(n)
@@ -416,7 +422,7 @@ def board_layout(n: int, rows: list[dict]) -> dict:
         h = max(MIN_BOARD_H, first + per_col * pitch_of(t) + FOOTER_H)
         return -(-h // 60) * 60
 
-    def pick(cols, tiles, cap, compact_h):
+    def pick(cols, tiles, cap, compact_h, floor_t=floor_t):
         per_col = -(-tiles // cols) if tiles else 0
         t = cap
         while t >= floor_t:
@@ -440,19 +446,23 @@ def board_layout(n: int, rows: list[dict]) -> dict:
     t = pick(1, N, t0, 0)
     if t is not None:
         return finish(1, t, 0, [])
-    two_ok = two["max_tile"] >= MIN_TILE
+    two_cap = min(t0, two["max_tile"])
+    two_ok = two_cap >= TWO_MIN_TILE
+    # two columns keep the one-column minimum while their tiles can reach it; longer words may go down to TWO_MIN_TILE
+    two_floor = min(floor_t, two_cap) if two_cap >= MIN_TILE else TWO_MIN_TILE
     if two_ok:
-        t = pick(2, N, min(t0, two["max_tile"]), 0)
+        t = pick(2, N, two_cap, 0, two_floor)
         if t is not None:
             return finish(2, t, 0, [])
     cols = 2 if two_ok else 1
-    cap = min(t0, two["max_tile"]) if two_ok else t0
+    cap = two_cap if two_ok else t0
+    floor_c = two_floor if two_ok else floor_t
     for k in range(1, N + 1):
         lines = _compact_lines(rows[:k])
-        t = pick(cols, N - k, cap, len(lines) * COMPACT_LINE_H + COMPACT_PAD)
+        t = pick(cols, N - k, cap, len(lines) * COMPACT_LINE_H + COMPACT_PAD, floor_c)
         if t is not None:
             return finish(cols, t, k, lines)
-    out = finish(cols, floor_t, N, _compact_lines(rows))  # absurdly long game: all compact, the picture grows
+    out = finish(cols, floor_c, N, _compact_lines(rows))  # absurdly long game: all compact, the picture grows
     out["h"] = -(-(out["first"] + FOOTER_H) // 60) * 60
     return out
 
@@ -495,8 +505,8 @@ def render_board(spec: dict, path: Path) -> Path:
     else:
         gap = _gap2(t)
         tw = n * t + (n - 1) * gap
-        colgeo = [{"tiles_x0": (c["tiles_x0"] + c["tiles_x1"]) / 2 - tw / 2, "name_right": c["name_right"],
-                   "clue_c": c["clue_c"], "name_w": COL_NAME_W} for c in two["cols"]]
+        colgeo = [{"tiles_x0": (c["tiles_x0"] + c["tiles_x1"]) / 2 - tw / 2, "x0": c["x0"],
+                   "clue_c": c["clue_c"], "clue_w": c["clue_w"]} for c in two["cols"]]
         name_px = 28
     rad = max(4, int(t * 0.045))
     lf = serif(t * 0.48)
@@ -505,6 +515,8 @@ def render_board(spec: dict, path: Path) -> Path:
     show_call = cols == 1 and t >= CALL_TAG_MIN_TILE
     tagf = serif(16)
     dot = max(7, int(t * 0.055))
+    if cols == 2:
+        dot = max(9, dot)  # the dot alone marks who played, so keep it easy to see
 
     if k:  # the oldest guesses as text lines at the top of the guess area
         f = _compact_font()
@@ -537,21 +549,34 @@ def render_board(spec: dict, path: Path) -> Path:
         C = colgeo[i // per_col]
         top = first + (i % per_col) * pitch
         row_cy = top + t / 2
-        name = _fit(r["player"], nf, C["name_w"] - 40)
-        right = C["name_right"]
-        with_tag = show_call and r["kind"] == "call"
-        name_cy = row_cy - (10 if with_tag else 0)
-        _text(img, (right, name_cy), name, nf, MUTED, "rm")
-        dx = right - nf.getlength(name) / S - 18
-        ImageDraw.Draw(img).ellipse([(dx - dot) * S, (name_cy - dot) * S, (dx + dot) * S, (name_cy + dot) * S],
-                                    fill=_hex(r["color"]))
-        if with_tag:
-            _tracked_right(img, right, row_cy + 20, "CALL", tagf, SEAL, 2.5)
+        if cols == 1:
+            name = _fit(r["player"], nf, C["name_w"] - 40)
+            right = C["name_right"]
+            with_tag = show_call and r["kind"] == "call"
+            name_cy = row_cy - (10 if with_tag else 0)
+            _text(img, (right, name_cy), name, nf, MUTED, "rm")
+            dx = right - nf.getlength(name) / S - 18
+            ImageDraw.Draw(img).ellipse([(dx - dot) * S, (name_cy - dot) * S, (dx + dot) * S, (name_cy + dot) * S],
+                                        fill=_hex(r["color"]))
+            if with_tag:
+                _tracked_right(img, right, row_cy + 20, "CALL", tagf, SEAL, 2.5)
+        elif players and r.get("color"):
+            # two columns: just the colour dot, a fixed gap left of this row's first tile
+            dx = max(C["tiles_x0"] - 14 - dot, C["x0"] + dot + 2)
+            ImageDraw.Draw(img).ellipse([(dx - dot) * S, (row_cy - dot) * S, (dx + dot) * S, (row_cy + dot) * S],
+                                        fill=_hex(r["color"]))
         for c in range(n):
             x0 = C["tiles_x0"] + c * (t + gap)
             letter = r["word"][c] if c < len(r["word"]) else None
             _tile(L, (x0, top, x0 + t, top + t), letter, lf, radius=rad)
-        _text(img, (C["clue_c"], row_cy - 2), f"{r['a']}\u2013{r['b']}", cf, SEAL)
+        clue = f"{r['a']}\u2013{r['b']}"
+        clue_f = cf
+        if cols == 2:  # keep a wide clue ("10–10") inside its column
+            px = min(110, max(t * 0.55, CLUE_MIN_PX), pitch * 0.62)
+            while px > 30 and clue_f.getlength(clue) / S > C["clue_w"] - 12:
+                px -= 2
+                clue_f = title_font(px, 700)
+        _text(img, (C["clue_c"], row_cy - 2), clue, clue_f, SEAL)
     img = L.flatten(img)
     _footer(img, h, spec.get("hint", "type any word  \u00b7  vote cancel"), cx=cx, tight=True)
     return _finish(img, path)

@@ -143,17 +143,48 @@ def test_tiles_shrink_in_steps_then_two_columns_then_compact_lines_for_four_lett
         prev = lay["compact"]
 
 
-def test_longer_words_never_get_two_columns_but_still_show_every_guess():
-    for n in (5, 6, 8, 10):
-        assert render._two_col_geometry(n)["max_tile"] < render.MIN_TILE
-        for k in (3, 12, 25, 40):
-            lay = render.board_layout(n, _rows(n, k))
-            assert lay["cols"] == 1 and lay["h"] <= render.MAX_PAPER_H
-            assert lay["tile"] >= min(render.MIN_TILE, render._geometry(n)["tile"])
-            assert lay["per_col"] >= k - lay["compact"]
+def test_every_word_length_gets_two_columns_before_compact_lines():
+    """Two columns show only a colour dot per row, so 3- to 10-letter games all open a second column."""
+    for n in range(3, 11):
+        assert render._two_col_geometry(n)["max_tile"] >= render.TWO_MIN_TILE
+        lays = {k: render.board_layout(n, _rows(n, k)) for k in range(1, 61)}
+        first_two = min(k for k, l in lays.items() if l["cols"] == 2)
+        assert lays[first_two - 1]["cols"] == 1 and lays[first_two - 1]["compact"] == 0
+        first_compact = min(k for k, l in lays.items() if l["compact"])
+        assert first_two < first_compact
+        for k in range(first_two, 61):
+            assert lays[k]["cols"] == 2                       # once two columns open they stay
+        for k in range(1, first_compact):
+            assert lays[k]["compact"] == 0                    # compact lines only after two columns fill
+        prev = 0
+        for k, lay in lays.items():
+            assert lay["h"] <= render.MAX_PAPER_H
+            floor = render.MIN_TILE if lay["cols"] == 1 else render.TWO_MIN_TILE
+            assert lay["tile"] >= min(floor, render._geometry(n)["tile"])
+            assert lay["compact"] >= prev and lay["compact"] <= k
+            assert lay["per_col"] * lay["cols"] >= k - lay["compact"]
+            prev = lay["compact"]
     assert render.board_layout(6, _rows(6, 10))["compact"] == 0
-    assert render.board_layout(6, _rows(6, 25))["compact"] > 0
+    lay = render.board_layout(6, _rows(6, 25))
+    assert (lay["cols"], lay["compact"]) == (2, 0)
     assert render.board_layout(10, _rows(10, 14))["compact"] == 0  # 10 letters: more rows than the old 12 cap fit as tiles
+
+
+def test_short_word_two_column_boards_keep_their_old_tile_floor():
+    # 3-6 letters fit tiles of at least MIN_TILE side by side, so two columns never shrink below MIN_TILE
+    for n in (3, 4, 5, 6):
+        assert render._two_col_geometry(n)["max_tile"] >= render.MIN_TILE
+        for k in range(1, 61):
+            assert render.board_layout(n, _rows(n, k))["tile"] >= render.MIN_TILE
+
+
+def test_camn_29_guess_six_letter_game_fits_in_two_columns_without_compact_lines():
+    words = ["FROGS", "CHURN", "PRICK", "DICKS", "STORK", "BOOBS", "STORM", "CLACK", "BURST", "HOUSE",
+             "HORNY", "PENIS", "AROSE", "CLOUT", "DISC", "PUSSY", "STARE", "ALONE", "SICK", "SLOPE",
+             "SUAVE", "ATONE", "PRESS", "TRIBE", "CHASE", "FLOAT", "FLAKE", "LEASE", "SIEGE"]
+    rows = [_row("@p%d" % (i % 4), w, 1, 0) for i, w in enumerate(words)]
+    lay = render.board_layout(6, rows)
+    assert (lay["cols"], lay["compact"], lay["per_col"]) == (2, 0, 15)
 
 
 def test_compact_lines_hold_the_oldest_guesses_in_order():
