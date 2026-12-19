@@ -934,7 +934,23 @@ def _res(status: str, message: str, renders: list | None = None, **extra) -> dic
 
 def _state_res(status: str, st: dict, message: str) -> dict:
     renders = [board_spec(st)] if st["status"] == "active" else (_over_renders(st) if st["status"] == "over" else [])
-    return _res(status, message, renders, room=st["code"], fingerprint=_fingerprint(st))
+    res = _res(status, message, renders, room=st["code"], fingerprint=_fingerprint(st))
+    return with_rematch(res, st)
+
+
+def rematch_buttons(st: dict) -> list[dict] | None:
+    """Between rounds, the host gets Rematch (same length) and New length; others get nothing."""
+    if st.get("status") != "over" or not st.get("host") or st.get("host") != st.get("you"):
+        return None
+    return [{"label": "Rematch", "value": "rematch"}, {"label": "New length", "value": "new length"}]
+
+
+def with_rematch(res: dict, st: dict) -> dict:
+    b = rematch_buttons(st)
+    if b and "buttons" not in res:
+        res["question"] = "Another round?"
+        res["buttons"] = b
+    return res
 
 
 def _save_shown(chat: str, fp: str) -> None:
@@ -1211,6 +1227,114 @@ def seen_put(chat: str, msg_id: str, res: dict) -> None:
         msgs[msg_id] = res
         for k in list(msgs)[: max(0, len(msgs) - 100)]:
             del msgs[k]
+
+
+def quit_word(chat: str, word: str, bare: bool = True) -> dict | None:
+    """'quit' / 'exit' in a shared room. In the lobby or between rounds it asks "Did you mean leave?"
+    (Leave / Stay buttons) instead of being played as a word. During a round, or for an explicit
+    probe/call prefix, None: it is a guess as before."""
+    if not bare:
+        return None
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt
+    st = body["state"]
+    if st.get("status") not in ("lobby", "over"):
+        return None
+    code = st.get("code") or rec.get("room")
+    return _res("did_you_mean_leave", f"Did you mean leave? You're in {code}.", room=code,
+                fingerprint=_fingerprint(st), question="Did you mean leave?",
+                buttons=[{"label": "Leave", "value": "leave"}, {"label": "Stay", "value": "stay"}])
+
+
+def stay(chat: str) -> dict:
+    """'stay' (the Stay button under "Did you mean leave?"): stay in the room."""
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt
+    st = body["state"]
+    code = st.get("code") or rec.get("room")
+    if st.get("status") == "active":
+        return _state_res("stay", st, f"OK, you're still in {code}. {_turn_line(st)}")
+    return _res("stay", f"OK, you're still in {code}. {_start_hint(st)}", room=code, fingerprint=_fingerprint(st))
+
+
+def rematch(chat: str) -> dict:
+    """'rematch' (the Rematch button): between rounds, the host starts the next round with the same length.
+    During a round it is a guess, as before."""
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt
+    st = body["state"]
+    if st.get("status") == "active":
+        return guess(chat, "rematch", bare=True)
+    if len(st.get("players") or []) < 2:  # nobody to rematch with: say so before asking who starts
+        return _res("waiting_for_friend", f"Waiting for a friend to join: invite @handle or share code {st['code']}.",
+                    fingerprint=_fingerprint(st))
+    if st.get("host") != st.get("you"):
+        return _res("waiting_for_host", f"Waiting for {st.get('host')} to start the next round.",
+                    fingerprint=_fingerprint(st))
+    return start(chat, None)
+
+
+def new_length(chat: str) -> dict:
+    """'new length' (the New length button): say how to pick a length for the next round."""
+    rec, body, alt = _act(chat, "state")
+    if body is None:
+        return alt
+    st = body["state"]
+    if st.get("status") == "active":
+        return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
+    if st.get("host") != st.get("you"):
+        return _res("waiting_for_host", f"Waiting for {st.get('host')} to start the next round.",
+                    fingerprint=_fingerprint(st))
+    return _res("new_length", f"Pick a length: type start 5 for 5-letter words (3 to 10), or start {st.get('length')} "
+                              f"to keep {st.get('length')} letters.", room=st.get("code"),
+                fingerprint=_fingerprint(st))
+
+
+def shared_invite(chat: str, player: str, spec: str | None) -> dict:
+    """Plain English like "start a shared game and invite @ben" or "play with @ben": open a room (or use the
+    room this chat is already in, when it's in the lobby or between rounds) and invite the handles."""
+    d = json.loads(spec or "{}")
+    length, handles = d.get("length"), list(d.get("handles") or [])
+    room = current_room(chat)
+    if room:
+        rec, body, alt = _act(chat, "state")
+        if body is not None:
+            st = body["state"]
+            if st.get("status") == "active":
+                return _res("in_room", f"You're already in {room}. Type leave first to start another.")
+            inv = invite(chat, handles)
+            if inv.get("status") in ("invited", "already_in_room", "rejected"):
+                inv["message"] = f"You're in {room}. {inv.get('message', '')}".strip()
+            return inv
+        # the old room was gone: open a new one below
+    res = create(chat, player, length)
+    if res.get("status") != "shared_created":
+        return res
+    inv = invite(chat, handles)
+    out = dict(res)
+    out["message"] = f"{res['message']}\n{inv.get('message', '')}".strip()
+    out["invite_status"] = inv.get("status")
+    for k in ("sent", "queued", "rejected"):
+        if k in inv:
+            out[k] = inv[k]
+    delivered = inv.get("status") == "already_in_room" or (
+        inv.get("status") == "invited" and not inv.get("rejected") and not inv.get("bad")
+        and not any(x in inv.get("message", "") for x in ("didn't get", "Couldn't reach", "haven't turned", "hasn't turned")))
+    if delivered:
+        out.pop("buttons", None)
+        out.pop("question", None)
+    return out
+
+
+def ask_new_game(length: str | None = None) -> dict:
+    """'start new game': ask solo or with a friend, with buttons."""
+    n = f" {length}" if length else ""
+    return _res("ask_new_game", "Solo, or with a friend?", question="Solo, or with a friend?",
+                buttons=[{"label": "Play solo", "value": f"new game{n}"},
+                         {"label": "Play with a friend", "value": f"new shared game{n}"}])
 
 
 def new_in_room(chat: str) -> dict:

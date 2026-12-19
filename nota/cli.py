@@ -84,10 +84,69 @@ def _start_spec(m: re.Match) -> str | None | bool:
     return " ".join(parts) or None
 
 
+_LEN = r"(?:\s+(\d+))?"
+_CONF = r"(\s+confirm)?"
+# natural ways to leave a shared room
+LEAVE_PHRASE_RE = re.compile(r"^\s*(?:(?:quit|exit|close)\s+(?:the\s+|this\s+)?(?:room|game)|cancel\s+(?:the\s+|my\s+)?invite)"
+                            r"\s*[.!]*\s*$", re.I)
+# "multiplayer" as another word for "shared": new multiplayer game, multiplayer game, start multiplayer game
+MULTIPLAYER_RE = re.compile(r"^\s*(?:(?:start|open|new)\s+(?:a\s+)?)?multiplayer(?:\s+game)?" + _LEN + _CONF
+                           + r"\s*[.!]*\s*$", re.I)
+# "start new game": ask solo or with a friend instead of silently starting solo
+START_NEW_RE = re.compile(r"^\s*(?:start|begin)\s+(?:a\s+)?new\s+game" + _LEN + r"\s*[?.!]*\s*$", re.I)
+_MODE = r"(?:shared|multiplayer|friend|friends)"
+_HANDLES = r"(@\w{1,15}(?:(?:\s*,\s*|\s+and\s+|\s+)@\w{1,15}){0,4})"
+# plain English: open a room and invite in one go
+SHARED_INVITE_RES = [
+    re.compile(r"^\s*(?:(?:start|open|create|make|new)\s+(?:a\s+|the\s+)?)?" + _MODE + r"(?:\s+game)?" + _LEN
+               + r"\s*(?:,|and|then|&)?\s*invite\s+" + _HANDLES + r"\s*[.!]*\s*$", re.I),
+    re.compile(r"^\s*(?:(?:start|play|begin|new|open)\s+)?(?:a\s+)?(?:new\s+)?(?:(?:shared|multiplayer)\s+)?game\s+with\s+"
+               + _HANDLES + _LEN + r"\s*[.!]*\s*$", re.I),
+    re.compile(r"^\s*(?:(?:let's|lets|let\s+us|i\s+want\s+to|i'd\s+like\s+to|can\s+we|wanna)\s+)?play\s+with\s+"
+               + _HANDLES + _LEN + r"\s*[?.!]*\s*$", re.I),
+]
+# "new game with a friend" / "play with friends": open a room
+PLAY_FRIEND_RE = re.compile(r"^\s*(?:(?:start|play|new|open)\s+)?(?:a\s+)?(?:new\s+)?game\s+with\s+(?:a\s+)?friends?"
+                            + _LEN + r"\s*[?.!]*\s*$", re.I)
+REMATCH_RE = re.compile(r"^\s*re-?match\s*[.!]*\s*$", re.I)
+NEW_LENGTH_RE = re.compile(r"^\s*(?:new|another|different|change)\s+length\s*[?.!]*\s*$", re.I)
+STAY_RE = re.compile(r"^\s*stay(?:\s+(?:here|in\s+(?:the\s+)?room))?\s*[.!]*\s*$", re.I)
+QUIT_WORDS = ("quit", "exit")
+
+
+def _pre_parse(text: str) -> tuple[str, str | None] | None:
+    if LEAVE_PHRASE_RE.match(text):
+        return "leave_phrase", None
+    m = MULTIPLAYER_RE.match(text)
+    if m:
+        return ("shared_new_confirm" if m.group(2) else "shared_new"), m.group(1)
+    m = START_NEW_RE.match(text)
+    if m:
+        return "ask_new_game", m.group(1)
+    m = PLAY_FRIEND_RE.match(text)
+    if m:
+        return "shared_new", m.group(1)
+    for i, rx in enumerate(SHARED_INVITE_RES):
+        m = rx.match(text)
+        if m:
+            length, handles = (m.group(1), m.group(2)) if i == 0 else (m.group(2), m.group(1))
+            return "shared_invite", json.dumps({"length": length, "handles": invite_handles(handles)})
+    if REMATCH_RE.match(text):
+        return "rematch", None
+    if NEW_LENGTH_RE.match(text):
+        return "new_length", None
+    if STAY_RE.match(text):
+        return "stay", None
+    return None
+
+
 def parse(text: str) -> tuple[str, str | None] | None:
     """Route chat text. Returns (command, word) or None when it is not for Nota.
     command "guess" is an explicit `probe`/`call` prefix; "bare" is a lone word that
     only counts when a game is running (see run)."""
+    pre = _pre_parse(text)
+    if pre:
+        return pre
     m = START_RE.match(text)
     if m:
         extra = _start_spec(m)
@@ -142,8 +201,35 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return shared.invite(chat, invite_handles(word))
     if cmd == "invites":
         return shared.invites(chat)
-    if cmd == "leave":
+    if cmd in ("leave", "leave_phrase"):
         return shared.leave(chat)
+    if cmd == "stay":
+        return shared.stay(chat)
+    if cmd == "rematch":
+        return shared.rematch(chat)
+    if cmd == "new_length":
+        return shared.new_length(chat)
+    if cmd == "shared_invite":
+        if not player:
+            raise SystemExit("--player is required")
+        return shared.shared_invite(chat, player, word)
+    if cmd == "ask_new_game":
+        room = shared.current_room(chat)
+        rec, body, alt = shared._act(chat, "state")
+        fp = {"fingerprint": shared._fingerprint(body["state"])} if body is not None else {}
+        if body is not None and body["state"].get("status") == "active":
+            return shared._res("in_room", f"You're in {room}, and a round is on. Type board to see it, "
+                                          "or leave to play solo.", room=room, **fp)
+        n = f" {word}" if word else ""
+        host = body is None or body["state"].get("host") == body["state"].get("you")
+        if host:
+            return shared._res("in_room", f"You're in {room}. Type start for another round, or leave to play solo.",
+                               room=room, question="Another round here?", **fp,
+                               buttons=[{"label": "Start a round", "value": f"start{n}"},
+                                        {"label": "Leave", "value": "leave"}])
+        return shared._res("in_room", f"You're in {room}. {shared._start_hint(body['state'])} Or type leave to play solo.",
+                           room=room, question="Leave to play solo?", **fp,
+                           buttons=[{"label": "Leave", "value": "leave"}, {"label": "Stay", "value": "stay"}])
     if cmd == "new":
         return shared.new_in_room(chat)
     if cmd in ("vote", "cancel"):
@@ -166,6 +252,10 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         w = word or ""
         if cmd == "bare" and not rules.is_word(w) and w.lower() in CHATTER:
             return {"status": "ignored", "message": "", "renders": []}
+        if cmd == "bare" and w.lower() in QUIT_WORDS and shared.current_room(chat):
+            res = shared.quit_word(chat, w, bare=True)
+            if res is not None:
+                return res
         if cmd == "bare" and w.lower() == "family" and shared.current_room(chat):
             res = shared.family_word(chat)
             if res is not None:
@@ -181,6 +271,50 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
 def invite_handles(text: str | None) -> list[str]:
     """'@ben, @cy and dee' -> ['@ben', '@cy', 'dee'] (the server checks each one)."""
     return [h for h in re.split(r"\s*,\s*|\s+and\s+|\s+", (text or "").strip()) if h][:5]
+
+
+def _solo_state(chat: str) -> tuple[bool, bool, int | None]:
+    """(a solo game is active, any solo game was ever played, length of the last solo word)."""
+    with locked_chat(chat) as st:
+        g = st.get("game") or {}
+        hist = st.get("history") or []
+        last = g.get("secret") or (hist[-1].get("secret") if hist else None)
+        return bool(game.active_game(st)), bool(g or hist), (len(last) if last else None)
+
+
+def _solo_rematch(chat: str, player: str | None, now: float | None, msg_id: str | None,
+                  secret: str | None = None, seed: int | None = None) -> dict:
+    """'rematch' (the Rematch button) in solo play: a new game with the same length as the last one.
+    During a solo game it is a guess, as before; before any game it stays quiet, like any lone word."""
+    active, played, length = _solo_state(chat)
+    if active:
+        res = run("bare", chat, player, "rematch", now, msg_id)
+        return _solo_buttons(res, chat)
+    if not played:
+        return {"status": "ignored", "message": "", "renders": []}
+    if not player:
+        raise SystemExit("--player is required for rematch")
+    t = now_ts(now)
+    rng = random.Random(seed) if seed is not None else None
+    with locked_chat(chat) as st:
+        seen = st.setdefault("seen", {})
+        if msg_id and msg_id in seen:
+            return dict(seen[msg_id], duplicate=True)
+        res = game.new_game(st, player, t, rng, secret, length=length)
+        if msg_id:
+            seen[msg_id] = res
+        return res
+
+
+SOLO_REMATCH = [{"label": "Rematch", "value": "rematch"}]
+
+
+def _solo_buttons(res: dict, chat: str) -> dict:
+    """After a solo win or cancel, add a one-tap Rematch button."""
+    if res.get("status") in ("won", "cancelled") and "buttons" not in res and not shared.current_room(chat):
+        res["question"] = "Play again?"
+        res["buttons"] = list(SOLO_REMATCH)
+    return res
 
 
 def _solo_active(chat: str) -> bool:
@@ -227,6 +361,21 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
     if cmd == "help":
         return finish(game.help_text(), chat, "help")
     in_room = shared.current_room(chat) is not None
+    if cmd == "leave_phrase" and not in_room:
+        return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # not in a room: chatter
+    if cmd == "ask_new_game" and not in_room:
+        return finish(shared.ask_new_game(word), chat, cmd)
+    if cmd == "stay" and not in_room:
+        cmd, word = "bare", "stay"  # outside a room, an ordinary word
+    if cmd == "new_length" and not in_room:
+        if _solo_active(chat):
+            return finish({"status": "game_active", "renders": [],
+                           "message": "A game is going. Keep guessing, or type vote cancel."}, chat, "new_length")
+        return finish({"status": "new_length", "renders": [],
+                       "message": "Pick a length: type new game 5 for 5-letter words (3 to 10), or new game for a random one."},
+                      chat, "new_length")
+    if cmd == "rematch" and not in_room:
+        return finish(_solo_rematch(chat, player, now, msg_id), chat, cmd)
     if cmd == "join_invite":
         if in_room:
             cmd, word = "bare", "JOIN"  # in a room, a lone "join" is just a word, as before
@@ -271,7 +420,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # nothing to keep outside a room
     if cmd in SHARED_ONLY and not in_room:
         cmd, word = "bare", COMMAND_WORDS[cmd]  # plain word in solo play, exactly as before
-    if in_room or cmd in ("shared_new", "shared_new_confirm", "shared_join", "leave_and_join", "leave_and_open"):
+    if in_room or cmd in ("shared_new", "shared_new_confirm", "shared_join", "leave_and_join", "leave_and_open",
+                          "shared_invite"):
         prior = shared.seen_get(chat, msg_id) if msg_id else None
         if prior is not None:
             return finish(dict(prior, duplicate=True), chat, cmd)
@@ -332,7 +482,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                     if len(seen) > game.SEEN_CAP:
                         for k in list(seen)[: len(seen) - game.SEEN_CAP]:
                             del seen[k]
-    return finish(res, chat, cmd)
+    return finish(_solo_buttons(res, chat), chat, cmd)
 
 
 def main(argv=None) -> int:
