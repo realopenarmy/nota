@@ -41,6 +41,37 @@ function isTest(req: Request, env: Env): boolean {
   return !!env.TEST_KEY && !!k && k === env.TEST_KEY;
 }
 
+// Room-code guessing: codes are 4 chars from a 22-char alphabet (234,256 codes). Joins were limited to 20 a
+// minute per IP, but every other room action (state, guess, leave...) also answers 404 `no_room` for a code
+// that doesn't exist, which tells a guesser the same thing, and those weren't limited at all. Now each `no_room`
+// answer to a well-formed code counts as a miss for that IP; after MISS_LIMIT misses in a minute, that IP's
+// requests to room codes get 429 until its misses age out. Players in a real room never get `no_room` unless
+// their room expired, so normal play is unaffected. The block is remembered in the colo cache for a minute.
+const MISS_BLOCK_S = 60;
+
+function missKey(req: Request): Request {
+  const ip = req.headers.get("cf-connecting-ip") ?? "?";
+  return new Request(`https://nota-miss-block.invalid/${encodeURIComponent(ip)}`);
+}
+
+async function missBlocked(env: Env, req: Request): Promise<boolean> {
+  if (!env.MISS_LIMIT) return false;
+  try {
+    return !!(await caches.default.match(missKey(req)));
+  } catch {
+    return false;
+  }
+}
+
+async function noteMiss(env: Env, req: Request, r: Reply): Promise<void> {
+  if (!env.MISS_LIMIT || r.body.status !== "no_room") return;
+  try {
+    if (!(await env.MISS_LIMIT.limit({ key: `miss:${req.headers.get("cf-connecting-ip") ?? "?"}` })).success) {
+      await caches.default.put(missKey(req), new Response("1", { headers: { "cache-control": `max-age=${MISS_BLOCK_S}` } }));
+    }
+  } catch { /* never fail a reply over the limiter */ }
+}
+
 async function limited(env: Env, req: Request, what: string): Promise<boolean> {
   if (!env.IP_LIMIT) return false;
   const ip = req.headers.get("cf-connecting-ip") ?? "?";
@@ -109,32 +140,38 @@ export default {
 
     const code = normalizeCode(parts[1]);
     if (!isCode(code)) return json({ ok: false, status: "bad_code", message: `Room codes are ${CODE_LEN} letters and digits, like K7P3.` }, 404);
+    if (!test && (await missBlocked(env, req))) return json({ ok: false, status: "rate_limited", message: "Too many wrong room codes, wait a minute." }, 429);
     const stub = env.ROOMS.getByName(code) as unknown as Room; // RPC stub, typed as the class
     const action = parts[2] ?? "state";
+    const answer = async (p: Promise<Reply>): Promise<Response> => {
+      const r = await p;
+      if (!test) await noteMiss(env, req, r);
+      return reply(r);
+    };
     switch (action) {
       case "join": {
         if (!test && (await limited(env, req, "join"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);
         const name = cleanName(body.name);
         if (!name) return json({ ok: false, status: "bad_name", message: "A display name is needed." }, 400);
-        return reply(await stub.join(name, body.webhook, body.key));
+        return answer(stub.join(name, body.webhook, body.key));
       }
-      case "state": return reply(await stub.state(body.token));
-      case "start": return reply(await stub.start(body.token, body.length, body.pace));
-      case "pace": return reply(await stub.setPace(body.token, body.pace));
-      case "family": return reply(await stub.setFamily(body.token, body.on));
-      case "guess": return reply(await stub.guess(body.token, body.word));
-      case "vote": return reply(await stub.vote(body.token));
-      case "keep": return reply(await stub.keepPlaying(body.token));
-      case "leave": return reply(await stub.leave(body.token));
-      case "webhook": return reply(await stub.setHook(body.token, body.webhook, body.key));
-      case "rename": return reply(await stub.rename(body.token, body.handle, body.owner_key));
-      case "invite": return reply(await stub.invite(body.token, body.handles, body.from_handle, body.owner_key));
+      case "state": return answer(stub.state(body.token));
+      case "start": return answer(stub.start(body.token, body.length, body.pace));
+      case "pace": return answer(stub.setPace(body.token, body.pace));
+      case "family": return answer(stub.setFamily(body.token, body.on));
+      case "guess": return answer(stub.guess(body.token, body.word));
+      case "vote": return answer(stub.vote(body.token));
+      case "keep": return answer(stub.keepPlaying(body.token));
+      case "leave": return answer(stub.leave(body.token));
+      case "webhook": return answer(stub.setHook(body.token, body.webhook, body.key));
+      case "rename": return answer(stub.rename(body.token, body.handle, body.owner_key));
+      case "invite": return answer(stub.invite(body.token, body.handles, body.from_handle, body.owner_key));
       case "ping":
         if (!test && (await limited(env, req, "ping"))) return json({ ok: false, status: "rate_limited", message: "Too many tries, wait a minute." }, 429);
-        return reply(await stub.ping(body.token));
+        return answer(stub.ping(body.token));
       case "_destroy":
         if (!test) break;
-        return reply(await stub.testDestroy());
+        return answer(stub.testDestroy());
     }
     return json({ ok: false, status: "not_found", message: "Not found." }, 404);
   },

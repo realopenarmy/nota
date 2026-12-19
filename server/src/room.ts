@@ -6,7 +6,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   MAX_PLAYERS, MIN_PLAYERS, PALETTE, checkWord, clue, cleanKey, nextSeat, normalizeWord, pickSecret,
   parseWordLength, applyTurnPace, uniqueName, validWebhookUrl, votesNeeded, winPoints, castVote, clearVotes, voteAlertDue,
-  INVITE_TTL_MS, INVITE_WEBHOOK_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
+  INVITE_TTL_MS, INVITE_REPLY_WAIT_MS, MAX_HANDLES_PER_INVITE, WEBHOOK_TIMEOUT_MS,
   NORMAL_TURN_MS, FAST_TURN_MS, GRACE_MS, effectiveTurnMs,
   addInvite, firstSettledOrWait, inviteBudget, inviteResultStatus, nextHandleHook,
   normalizeHandle, validOwnerKey, migrateName, webhookLogLine, webhookOk, type Invite,
@@ -22,10 +22,12 @@ export interface Env {
   TEST_KEY?: string;
   ALLOW_HTTP_HOOKS?: string; // local dev only
   IP_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
+  MISS_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> }; // wrong room codes per IP
 }
 
 export const DEFAULTS = { turnMs: NORMAL_TURN_MS, graceMs: GRACE_MS, idleMs: 24 * 3600_000 };
 const RATE_PER_MIN = 30;
+const ACTIVE_SAVE_EVERY_MS = 10 * 60_000;
 const RECENT_SECRETS = 200;
 // Turn-alert and invite fetches use WEBHOOK_TIMEOUT_MS from logic.ts (~120s).
 // A shorter abort cancels a still-running routine (5s, 20s, and 30s all did).
@@ -105,22 +107,50 @@ function err(http: number, status: string, message: string, extra: Record<string
 export class Room extends DurableObject<Env> {
   room: RoomState | null = null;
   hits = new Map<string, number[]>();
+  // lastActive as last written to storage, and the stored alarm time: reads and rejected moves only write
+  // when the idle deadline moved by more than ACTIVE_SAVE_EVERY_MS, or when the alarm must move later.
+  private savedActive = 0;
+  private savedAlarm: number | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get<RoomState>("room")) ?? null;
+      this.savedActive = this.room?.lastActive ?? 0;
+      this.savedAlarm = this.room ? await ctx.storage.getAlarm() : null;
     });
   }
 
   // ---------- storage / timers ----------
 
+  private alarmFor(r: RoomState): number {
+    let next = r.lastActive + r.cfg.idleMs;
+    if (r.status === "active" && r.game) next = Math.min(next, r.game.nudged ? r.game.skipAt : r.game.deadline);
+    return next;
+  }
+
   private async save(): Promise<void> {
     const r = this.room!;
     await this.ctx.storage.put("room", r);
-    let next = r.lastActive + r.cfg.idleMs;
-    if (r.status === "active" && r.game) next = Math.min(next, r.game.nudged ? r.game.skipAt : r.game.deadline);
+    const next = this.alarmFor(r);
     await this.ctx.storage.setAlarm(next);
+    this.savedActive = r.lastActive;
+    this.savedAlarm = next;
+  }
+
+  /**
+   * A request that changed nothing except lastActive (a read, not_your_turn, a rejected or repeated word...).
+   * Skip the write unless the stored idle deadline is more than ACTIVE_SAVE_EVERY_MS behind, so an idle room
+   * still lives idleMs after its last read (give or take ACTIVE_SAVE_EVERY_MS), or unless the stored alarm is
+   * earlier than the room now needs (it would fire early and cost an alarm run).
+   */
+  private async touch(): Promise<void> {
+    const r = this.room!;
+    const next = this.alarmFor(r);
+    const stale = r.lastActive - this.savedActive >= ACTIVE_SAVE_EVERY_MS;
+    const alarmEarly = this.savedAlarm !== null && this.savedAlarm < next && this.savedAlarm <= Date.now() + ACTIVE_SAVE_EVERY_MS;
+    if (!stale && !alarmEarly && this.savedAlarm !== null) return;
+    await this.save();
   }
 
   private async destroy(): Promise<void> {
@@ -261,8 +291,21 @@ export class Room extends DurableObject<Env> {
   // Run the fetch on this (delivery) object. waitUntil keeps it going if the room stops awaiting.
   async hookDeliver(hook: Hook, event: Record<string, unknown>, idempotencyKey?: string): Promise<HookOutcome> {
     const p = Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS, idempotencyKey);
-    this.ctx.waitUntil(p.then(() => undefined));
+    this.ctx.waitUntil(p.then(() => undefined, () => undefined).then(() => this.dropDeliveryStorage()));
     return p;
+  }
+
+  /**
+   * A `#wh-` delivery object never keeps data, but once touched it stays in storage listings and the constructor's
+   * read may leave metadata behind. When its delivery is done, wipe it so finished deliveries don't pile up.
+   * Guarded: only for an object that holds neither a room nor a handle record.
+   */
+  private async dropDeliveryStorage(): Promise<void> {
+    try {
+      if (this.room || (await this.ctx.storage.get("handle"))) return;
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+    } catch { /* best effort */ }
   }
 
   // Start the fetch and return at once so the room's output gate is not held. `back` reports a refusal (or,
@@ -273,7 +316,7 @@ export class Room extends DurableObject<Env> {
       try {
         await (this.env.ROOMS.getByName(back.room) as unknown as Room).playerWake(back.player, hook.url, o.status);
       } catch { /* the room may be gone */ }
-    }));
+    }).finally(() => this.dropDeliveryStorage()));
   }
 
   private send(out: Outgoing[]): void {
@@ -393,7 +436,7 @@ export class Room extends DurableObject<Env> {
   async state(token: unknown): Promise<Reply> {
     const me = await this.auth(token);
     if ("http" in me) return me;
-    await this.save();
+    await this.touch();
     return this.ok(me, "state");
   }
 
@@ -517,26 +560,26 @@ export class Room extends DurableObject<Env> {
     const r = this.room!;
     if (r.status === "lobby" || r.status === "over") return this.openWithGuess(me, word);
     const g = r.game;
-    if (r.status !== "active" || !g) { await this.save(); return this.ok(me, "no_game"); }
-    if (g.turn !== me.id) { await this.save(); return this.ok(me, "not_your_turn", { turn: this.name(g.turn) }); }
+    if (r.status !== "active" || !g) { await this.touch(); return this.ok(me, "no_game"); }
+    if (g.turn !== me.id) { await this.touch(); return this.ok(me, "not_your_turn", { turn: this.name(g.turn) }); }
     return this.playGuess(me, word, Date.now(), {});
   }
 
   private async openWithGuess(me: Player, word: string): Promise<Reply> {
     const r = this.room!;
     if (r.host !== me.id) {
-      await this.save();
+      await this.touch();
       return this.ok(me, "waiting_for_host", { message: `Waiting for ${this.name(r.host)} to start the game.` });
     }
     if (r.players.length < MIN_PLAYERS) {
-      await this.save();
+      await this.touch();
       return this.ok(me, "waiting_for_friend", { message: `Waiting for a friend to join: invite @name or share code ${r.code}.` });
     }
     const secret = this.peekSecret();
     const bad = checkWord(word, secret.length, validBlob());
-    if (bad) { await this.save(); return this.ok(me, "rejected", { message: bad }); }
+    if (bad) { await this.touch(); return this.ok(me, "rejected", { message: bad }); }
     if (r.familyFriendly && familyBlocked(word)) {
-      await this.save();
+      await this.touch();
       return this.ok(me, "rejected", { message: "Keep it family-friendly—try another word." });
     }
     const now = Date.now();
@@ -549,14 +592,14 @@ export class Room extends DurableObject<Env> {
     const r = this.room!;
     const g = r.game!;
     const bad = checkWord(word, g.secret.length, validBlob());
-    if (bad) { await this.save(); return this.ok(me, "rejected", { message: bad }); }
+    if (bad) { await this.touch(); return this.ok(me, "rejected", { message: bad }); }
     if (r.familyFriendly && familyBlocked(word)) {
-      await this.save();
+      await this.touch();
       return this.ok(me, "rejected", { message: "Keep it family-friendly—try another word." });
     }
     const [a, b] = clue(g.secret, word);
     const dup = g.rows.find((x) => x.word === word);
-    if (dup && word !== g.secret) { await this.save(); return this.ok(me, "repeat", { word, a, b, by: dup.player }); }
+    if (dup && word !== g.secret) { await this.touch(); return this.ok(me, "repeat", { word, a, b, by: dup.player }); }
     const kind: Kind = word.length === g.secret.length ? "call" : "probe";
     g.rows.push({ player: me.name, word, a, b, kind, t: now });
     me.skipsInRow = 0;
@@ -627,7 +670,8 @@ export class Room extends DurableObject<Env> {
       if (alert) g.voteAlertAt = now;
       const out = alert ? r.players.filter((p) => !g.votes.includes(p.id)).map((p) =>
         this.ev("vote_cancel", p, { by: me.name, votes: g.votes.length, needed, players: r.players.length, repeat: already })) : [];
-      await this.save();
+      // A repeat vote that sends no alert changed nothing but lastActive.
+      if (already && !alert) await this.touch(); else await this.save();
       this.send(out);
       return this.ok(me, "vote_recorded", { already, alerted: alert, votes: g.votes.length, needed, players: r.players.length });
     }
@@ -647,8 +691,8 @@ export class Room extends DurableObject<Env> {
     if ("http" in me) return me;
     const r = this.room!;
     const g = r.game;
-    if (r.status !== "active" || !g) return this.ok(me, "no_game");
-    if (!g.votes.length) return this.ok(me, "no_votes");
+    if (r.status !== "active" || !g) { await this.touch(); return this.ok(me, "no_game"); }
+    if (!g.votes.length) { await this.touch(); return this.ok(me, "no_votes"); }
     const cleared = clearVotes(g.votes);
     g.votes = cleared.votes;
     g.voteAlertAt = undefined;
@@ -712,18 +756,19 @@ export class Room extends DurableObject<Env> {
     const verified = fh && validOwnerKey(ownerKey)
       ? await (this.env.ROOMS.getByName("@" + fh) as unknown as Room).handleOwns(ownerKey)
       : false;
-    const results: { handle: string; status: string }[] = [];
-    for (const h of list) {
+    // All handles at once: the reply waits for the slowest wake check (INVITE_REPLY_WAIT_MS), not the sum,
+    // so inviting 5 friends can't hold the room for ~25 s. Results keep the order of the handles given.
+    const results = await Promise.all(list.map(async (h): Promise<{ handle: string; status: string; wake?: WakeResult }> => {
       const inv: Invite = { id: `inv-${r.code}-${randHex(5)}`, room: r.code, from: me.name, ...(verified && fh ? { fromHandle: fh } : {}), length: r.wordLength, at: now, exp: now + INVITE_TTL_MS };
       const res = await (this.env.ROOMS.getByName(`@${h}`) as unknown as Room).handleAddInvite(inv);
       const event = { v: 1, type: "invited", handle: h, ...inv };
-      // Quick 2xx check for "sent"; if it is still running after INVITE_WEBHOOK_WAIT_MS, say queued
+      // Quick 2xx check for "sent"; if it is still running after INVITE_REPLY_WAIT_MS, say queued
       // but leave the same fetch going (do not abort — that would cancel the routine).
       // `status` stays sent/queued/busy/not_set_up for old clients; `wake` says why a stored invite is queued.
       const wake: WakeResult | null = !res.stored ? null : res.hook ? await this.deliverInvite(h, res.hook, event, res.broken) : "no_hook";
       const status = inviteResultStatus({ registered: res.registered, stored: res.stored, delivered: wake === "ok" });
-      results.push({ handle: h, status, ...(wake && status === "queued" ? { wake } : {}) });
-    }
+      return { handle: h, status, ...(wake && status === "queued" ? { wake } : {}) };
+    }));
     return this.ok(me, "invited", { results, bad });
   }
 
@@ -734,7 +779,7 @@ export class Room extends DurableObject<Env> {
       if (!(isRefusal(o.status) || (o.ok && flagged))) return;
       await (this.env.ROOMS.getByName(`@${handle}`) as unknown as Room).handleWake(hook.url, o.status);
     }).catch(() => undefined));
-    const raced = await firstSettledOrWait(task, INVITE_WEBHOOK_WAIT_MS);
+    const raced = await firstSettledOrWait(task, INVITE_REPLY_WAIT_MS);
     return raced.timedOut ? "no_answer" : wakeResult(raced.value.status);
   }
 

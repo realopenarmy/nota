@@ -369,6 +369,10 @@ export function inviteResultStatus(opts: { registered: boolean; stored: boolean;
 
 /** How long the inviter waits for a 2xx before the reply says "queued". The fetch itself is not aborted. */
 export const INVITE_WEBHOOK_WAIT_MS = 5_000;
+/** How long an invite reply waits for the wake's answer before saying "queued" (was INVITE_WEBHOOK_WAIT_MS, 5 s).
+ * The fetch itself keeps going up to WEBHOOK_TIMEOUT_MS either way; a slow wake just reports "queued"/no_answer
+ * and invite retries / the stored invite still deliver it. */
+export const INVITE_REPLY_WAIT_MS = 2_500;
 /** Don't abort a turn-alert or invite fetch sooner than this. Aborting cancels a still-running routine. */
 export const WEBHOOK_TIMEOUT_MS = 120_000;
 

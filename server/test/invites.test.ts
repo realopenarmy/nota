@@ -61,7 +61,7 @@ async function newHandleObj() {
       put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)); },
       delete: async (k: string) => store.delete(k),
       deleteAll: async () => store.clear(),
-      setAlarm: async (t: number) => { alarmAt = t; },
+      setAlarm: async (t: number) => { alarmAt = t; }, getAlarm: async () => alarmAt,
       deleteAlarm: async () => { alarmAt = null; },
     },
     waitUntil: (p: Promise<unknown>) => { pending.push(p); },
