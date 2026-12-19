@@ -95,7 +95,7 @@ Nota answers each guess with one wide, landscape picture, so it fills the chat a
 - One row per guess, oldest first: the player's name and colour dot on the left, the letter tiles in the middle (shorter words fill from the left), and the clue **A–B** in red on the right edge. A full-length guess is marked **CALL**.
 - Every guess stays on the board. The picture gets taller with the number of guesses, up to a limit, and then it adapts so nothing is dropped, in this order:
 - **Tiles shrink.** The first few guesses use big tiles. When the next row would not fit, the tiles get a little smaller, one step at a time, down to a minimum size that is still easy to read on a phone. The clue numbers stay large and the names stay readable.
-- **Two columns.** When one column would need tiles smaller than that, the board splits into two columns: the oldest guesses fill the left column from top to bottom, then the right one. (This is for short words, up to 4 letters; longer words are too wide to sit side by side at a readable size.) The small **CALL** tag is dropped once tiles are smaller than the first few, or in two columns, but a full-length guess is still a call.
+- **Two columns.** When one column would need tiles smaller than that, the board splits into two columns: the oldest guesses fill the left column from top to bottom, then the right one. This works for every word length, 3 to 10 letters. In two columns each row shows only the player's colour dot instead of their name; the colours are named in the list of players at the top. In a solo game there are no dots. The small **CALL** tag is dropped once tiles are smaller than the first few, or in two columns, but a full-length guess is still a call.
 - **Text lines for the oldest guesses.** When the board is full at the smallest size, the oldest guesses become compact text lines at the top of the guesses, such as "TIDE 0–0 · CORN 0–0 · SLAB 2–0", and the newest guesses stay as tiles. Every clue is still on the board.
 
 ## The clue: A–B
@@ -147,13 +147,13 @@ Each friend plays from their own Nota, and everyone sees the same board.
 You get a room code. Invite friends with `invite @handle`, or text them the code. The word length is random until you set one.
 
 You: `new shared game`  
-Nota: Room K7P3 is open.
+Nota: Room K7P3 is open. Once a friend joins, type start (or start 5) or just play your first word.
 
 Under it is an **Invite a friend** button. Tap it and Nota asks "Who should I invite? Type invite @handle." Then type the friend's handle, like `invite @handle`. If you type `invite @handle` before a room is open, Nota says "No room yet." with an **Open a room** button.
 
 `new shared game 5`
 
-Same, and the room's words will be 5 letters (any length from 3 to 10). The reply is the same, plus "5 letters."
+Same, and the room's words will be 5 letters (any length from 3 to 10). The reply says how many letters: "Room K7P3 is open. 5 letters. Once a friend joins, type start or just play your first word."
 
 `invite @handle`
 

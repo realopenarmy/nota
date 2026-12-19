@@ -2,6 +2,14 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-18.4
+
+Long boards now use two columns for every word length, and opening a shared room tells the host how to start.
+
+- **Two-column boards for 3 to 10 letters.** Before, two columns only opened for 3- and 4-letter words, because each column reserved room for the player's full name. In two columns each row now shows only the player's colour dot (the list of players at the top names the colours; solo boards show no dot), so words of 5 to 10 letters fit side by side too. Long games such as a 29-guess 6-letter game now keep every guess as tiles in two columns instead of moving the oldest guesses into text lines while the top rows seemed to disappear. In two columns, tiles stay at least 100 px when they fit; 7- to 10-letter words may shrink to 64 px. A wide clue such as "10–10" shrinks to stay inside its column. One-column boards are unchanged.
+- **How to start a shared game.** `new shared game` now replies "Room K7P3 is open. Once a friend joins, type start (or start 5) or just play your first word." With a chosen length, "Room K7P3 is open. 5 letters. Once a friend joins, type start or just play your first word." The Invite a friend button's question stays "Room K7P3 is open."
+- **Client only.** The server is unchanged at `2026-12-18.3`. Guide, README, playbook, and `Nota-How-to-Play.pdf` updated.
+
 ## 2026-12-18.3
 
 Turn alerts register and repair themselves without asking for keys, missed invites retry automatically, and every player gets the updated board after each guess.
