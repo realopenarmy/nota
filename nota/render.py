@@ -48,6 +48,8 @@ THEMES = {
         "RULE": (120, 86, 54, 110), "RULE_SOFT": (120, 86, 54, 90), "RULE_MID": (120, 86, 54, 80),
         "COPYRIGHT": (130, 106, 78, 255),
         "SHADOW": (80, 50, 20, 44),
+        "TURN_TEXT": (252, 246, 232, 255),
+        "TURN_INNER": (252, 246, 232, 95),
     },
     "dark": {
         "INK": (240, 242, 246, 255),          # bright off-white letters and titles
@@ -63,6 +65,8 @@ THEMES = {
         "RULE": (140, 152, 174, 110), "RULE_SOFT": (140, 152, 174, 90), "RULE_MID": (140, 152, 174, 80),
         "COPYRIGHT": (132, 142, 160, 255),
         "SHADOW": (0, 0, 0, 110),
+        "TURN_TEXT": (22, 26, 35, 255),
+        "TURN_INNER": (22, 26, 35, 85),
     },
 }
 _theme: contextvars.ContextVar[str] = contextvars.ContextVar("nota_theme", default="light")
@@ -318,6 +322,31 @@ def _header(img, length: int | None, sub: str | None = "Shorter words are fine",
         _tracked(img, (cx, y0 + 86), label, serif(18), C("MUTED"), 4.2)
     if sub:
         _text(img, (cx, y0 + 126), sub, italic(24), C("DIM"))
+
+
+def _your_turn_badge(img, w: int, y0: float = 114) -> None:
+    """Shared boards when it is the viewer's turn: a crisp notebook-seal YOUR TURN pill in the top-right header."""
+    bw, bh = 356, 80
+    x1 = w - 56
+    x0 = x1 - bw
+    y_top = y0 - bh / 2
+    y_bot = y0 + bh / 2
+    rad = bh / 2
+    # subtle drop shadow
+    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+    od.rounded_rectangle([x0 * S, (y_top + 4) * S, x1 * S, (y_bot + 4) * S], radius=rad * S, fill=C("SHADOW"))
+    ov = ov.filter(ImageFilter.GaussianBlur(radius=4 * S))
+    img.alpha_composite(ov)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([x0 * S, y_top * S, x1 * S, y_bot * S], radius=rad * S, fill=C("SEAL"))
+    d.rounded_rectangle(
+        [(x0 + 6) * S, (y_top + 6) * S, (x1 - 6) * S, (y_bot - 6) * S],
+        radius=(rad - 6) * S,
+        outline=C("TURN_INNER"),
+        width=max(1, int(1.6 * S)),
+    )
+    _tracked(img, ((x0 + x1) / 2, y0 - 1), "YOUR TURN", sans(32, 850), C("TURN_TEXT"), 3.2)
 
 
 def _players_strip(img, players: list[dict], cy: float, w: int | None = None, bind: int | None = None,
@@ -585,6 +614,8 @@ def render_board(spec: dict, path: Path) -> Path:
     _header(img, n, None if players else "Shorter words are fine", room=spec.get("room"), cx=cx)
     if players:
         _players_strip(img, players, 236, w=w, bind=bind, cx=cx)
+        if spec.get("your_turn"):
+            _your_turn_badge(img, w)
     d = ImageDraw.Draw(img)
     d.line([((bind + 28) * S, 274 * S), ((w - 28) * S, 274 * S)], fill=C("RULE"), width=int(1.25 * S))
 
@@ -923,6 +954,8 @@ def image_path(chat_key: str, spec: dict) -> Path:
     tag = {"board": f"board-{len(spec.get('rows', []))}"}.get(spec["kind"], spec["kind"])
     if spec.get("tag"):
         tag += f"-{spec['tag']}"
+    if spec.get("your_turn") and spec["kind"] == "board" and "-yt" not in tag:
+        tag += "-yt"
     if theme_of(spec) == "dark" and spec["kind"] != "invite":
         tag += "-dark"  # a theme switch never reuses the other theme's cached picture
     ext = "png" if spec["kind"] == "invite" else IMAGE_FORMAT  # the invite card is always a small PNG

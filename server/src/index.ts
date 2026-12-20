@@ -159,7 +159,7 @@ export default {
       case "start": return answer(stub.start(body.token, body.length, body.pace));
       case "pace": return answer(stub.setPace(body.token, body.pace));
       case "family": return answer(stub.setFamily(body.token, body.on));
-      case "guess": return answer(stub.guess(body.token, body.word));
+      case "guess": return answer(stub.guess(body.token, body.word, body.note));
       case "vote": return answer(stub.vote(body.token));
       case "keep": return answer(stub.keepPlaying(body.token));
       case "leave": return answer(stub.leave(body.token));

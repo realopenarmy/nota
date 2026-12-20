@@ -2,6 +2,18 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## Unreleased (batch-2026-12-18)
+
+Board-first turns with a visual YOUR TURN badge, turn-attached table talk, 1-minute turns, full command-vs-guess protection, and a Not now option between rounds.
+
+- **Board-first turns and visual YOUR TURN graphic.** Normal shared-room guesses now deliver the updated board image alone (empty text message) instead of repeating the last move and turn line above it. When it is your turn, the board image itself displays a crisp **YOUR TURN** badge in the top-right header (in both light and dark modes).
+- **Turn-attached in-game chat.** During an active shared round, players can add a short note after their guess (`PLANT beat that` or `PLANT "beat that"`, quotes stripped, up to 140 characters). Other players receive only `@sender: <note>` right above the board image (no quotes, no extra clue or turn text), and the guesser gets only the board image.
+- **1-minute turn timer.** Every shared room now uses 1-minute turns regardless of word length or player count, with a quiet 15-second server delivery buffer (75 seconds server-side, displayed capped at `1:00`) and no mid-turn warning. `fast` and `normal` stay accepted gracefully.
+- **Command-vs-guess fix and 2-button disambiguation.** During an active round (solo or shared), bare `new`, `start`, `join`, `stay`, `solo`, `dark`, `light`, `fast`, `normal`, `family`, `rematch`, `video`, `guide`, `invites`, `vote`, and `score` are treated as guesses whenever they fit the board length (their multi-word forms like `new game`, `dark mode`, `vote cancel` still work anytime). The 6 mid-round commands (`board`, `rules`, `help`, `scores`, `leave`, `cancel`) prompt with 2 buttons (`Guess WORD` vs. the command) during any active round regardless of board length. Added explicit `guess <word>` prefix alongside `probe` and `call`.
+- **Cleaner turn alerts.** Dropped the repetitive "One guess per turn: any word up to N letters gets a clue; a N-letter word is your call." sentence from turn alerts.
+- **Not now between rounds.** Added a 3rd **Not now** button to "Another round?" and stopped conversational declines (`no`, `nope`, `nah`, `no thanks`, `done`, `stop`, `pass`, `later`) in a lobby or between rounds from auto-starting a round as a word guess.
+- **Upgrade alias.** Accepted `upgrade Nota` as an alias for `update Nota` in `PLAYBOOK.md`.
+
 ## 2026-12-19.1
 
 Boards are smaller and easier to read on a phone, with an optional dark mode, plain-English commands, a one-tap Rematch button, and a lighter shared-game server.

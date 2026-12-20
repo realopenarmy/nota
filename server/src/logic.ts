@@ -56,6 +56,26 @@ export function randomCode(rand: (n: number) => number): string {
 }
 
 /** Display name: printable, trimmed, at most NAME_MAX characters. Empty -> null. */
+export const NOTE_MAX = 140;
+
+/** Optional chat note attached to a guess: printable, trimmed, outer quotes stripped, at most NOTE_MAX chars. */
+export function cleanNote(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let s = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (s.length >= 2) {
+    const first = s[0], last = s[s.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")
+      || (first === "\u201c" && last === "\u201d") || (first === "\u2018" && last === "\u2019")) {
+      s = s.slice(1, -1).trim();
+    }
+  }
+  const chars = Array.from(s).slice(0, NOTE_MAX).join("").trim();
+  return chars ? chars : null;
+}
+
 export function cleanName(raw: unknown): string | null {
   const s = String(raw ?? "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, "")
@@ -135,32 +155,31 @@ export function parseWordLength(raw: unknown, words: string[]): { length: number
   return { length: n };
 }
 
-/** Default (normal) turn length, and the host's optional fast pace. Grace (the 1-minute warning) is unchanged. */
-export const NORMAL_TURN_MS = 5 * 60_000;
-/** Normal pace in a room with BIG_ROOM_PLAYERS or more players. */
-export const BIG_ROOM_TURN_MS = 3 * 60_000;
+/** Player-facing turn limit (1 minute) plus a quiet 15s server delivery buffer (75s total, no mid-turn warning). */
+export const PLAYER_TURN_MS = 60_000;
+export const TURN_BUFFER_MS = 15_000;
+export const NORMAL_TURN_MS = PLAYER_TURN_MS + TURN_BUFFER_MS;
+export const BIG_ROOM_TURN_MS = NORMAL_TURN_MS;
 export const BIG_ROOM_PLAYERS = 4;
-export const FAST_TURN_MS = 2 * 60_000;
-
-/**
- * Total length of one turn (the 1-minute warning comes inside it, GRACE_MS before the end).
- * fast: 2 minutes. normal: 5 minutes with 2-3 players, 3 minutes with 4 or more.
- * A custom test timer (neither default) is used as is.
- */
-export function effectiveTurnMs(turnMs: number, players: number): number {
-  if (turnMs === NORMAL_TURN_MS && players >= BIG_ROOM_PLAYERS) return BIG_ROOM_TURN_MS;
+export const FAST_TURN_MS = NORMAL_TURN_MS;
+/** Total server-side turn length. All rooms use 75s (1 min + 15s delivery buffer); custom test timers are used as is. */
+export function effectiveTurnMs(turnMs: number, _players: number): number {
   return turnMs;
 }
-export const GRACE_MS = 60_000;
+/** Player-facing turn seconds reported in room limits (hides the quiet 15s delivery buffer). */
+export function playerTurnSeconds(turnMs: number): number {
+  const ms = turnMs === NORMAL_TURN_MS ? PLAYER_TURN_MS : turnMs;
+  return Math.max(1, Math.round(ms / 1000));
+}
+export const GRACE_MS = 0;
 
 export type TurnPace = "fast" | "normal";
 
-/** Apply a host-chosen pace to the room's current turn length. Omit pace to keep the current value (including test timers). */
+/** Apply a host-chosen pace to the room's current turn length. All rooms use 1-minute turns; fast/normal stay accepted. */
 export function applyTurnPace(turnMs: number, pace: unknown): { turnMs: number; error?: string } {
   if (pace == null || pace === "") return { turnMs };
   const p = String(pace).trim().toLowerCase();
-  if (p === "fast") return { turnMs: FAST_TURN_MS };
-  if (p === "normal") return { turnMs: NORMAL_TURN_MS };
+  if (p === "fast" || p === "normal") return { turnMs: NORMAL_TURN_MS };
   return { turnMs, error: "Turn speed is fast or normal." };
 }
 

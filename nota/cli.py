@@ -20,7 +20,8 @@ COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
 SAY_PATTERNS = [
     (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)(?:\s+(\d+))?\s+confirm\s*[.!]*\s*$", re.I), "shared_new_confirm"),
     (re.compile(r"^\s*(?:new\s+shared(?:\s+game)?|shared\s+game)(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "shared_new"),
-    (re.compile(r"^\s*join(?:\s+(?:game|room|invite))?\s*[.!]*\s*$", re.I), "join_invite"),
+    (re.compile(r"^\s*join\s+(?:game|room|invite)\s*[.!]*\s*$", re.I), "join_invite_direct"),
+    (re.compile(r"^\s*join\s*[.!]*\s*$", re.I), "join_invite"),
     (re.compile(r"^\s*join\s+(?:room\s+|game\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "shared_join"),
     (re.compile(r"^\s*invite\s+(@\w{1,15}(?:(?:\s*,\s*|\s+and\s+|\s+)@\w{1,15}){0,4})\s*[.!]*\s*$", re.I), "invite"),
     # the "Invite a friend" button (bare "invite" stays a word: it can be a guess)
@@ -28,34 +29,95 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*(?:how\s+(?:do|can)\s+(?:i|we)\s+(?:open|make|create|start)\s+(?:a\s+)?(?:shared\s+)?(?:game\s+)?room"
                 r"|how\s+(?:do|can)\s+(?:i|we)\s+(?:open|make|create)\s+a\s+shared\s+game"
                 r"|how\s+to\s+(?:open|make|create)\s+(?:a\s+)?room)\s*[?.!]*\s*$", re.I), "how_open_room"),
-    (re.compile(r"^\s*(?:video|watch\s+(?:the\s+)?video|show\s+(?:me\s+)?(?:the\s+)?video)\s*[?.!]*\s*$", re.I), "video"),
-    (re.compile(r"^\s*(?:invites|my\s+invites)\s*[?.!]*\s*$", re.I), "invites"),
-    (re.compile(r"^\s*not\s+now\s*[.!]*\s*$", re.I), "not_now"),
+    (re.compile(r"^\s*(?:watch\s+(?:the\s+)?video|show\s+(?:me\s+)?(?:the\s+)?video)\s*[?.!]*\s*$", re.I), "video"),
+    (re.compile(r"^\s*video\s*[?.!]*\s*$", re.I), "video_bare"),
+    (re.compile(r"^\s*my\s+invites\s*[?.!]*\s*$", re.I), "invites"),
+    (re.compile(r"^\s*invites\s*[?.!]*\s*$", re.I), "invites_bare"),
+    (re.compile(r"^\s*(?:not\s+now|no\s+thanks)\s*[.!]*\s*$", re.I), "not_now"),
     # family-friendly mode: "family on" / "family off" anywhere in a room; bare "family" only outside a round
     (re.compile(r"^\s*family\s+(on|off)\s*[.!]*\s*$", re.I), "family_set"),
     # dark mode (off by default, per chat): "dark mode" / "light mode" always switch it; bare "dark" / "light"
     # switch it too, except during an active round of that word's length (4 for dark, 5 for light), where they
     # are guesses
     (re.compile(r"^\s*(dark|light)[\s-]+mode\s*[.!]*\s*$", re.I), "theme_set"),
-    (re.compile(r"^\s*leave(\s+game|\s+room)?\s*[.!]*\s*$", re.I), "leave"),
+    (re.compile(r"^\s*leave\s+(?:game|room)\s*[.!]*\s*$", re.I), "leave"),
+    (re.compile(r"^\s*leave\s*[.!]*\s*$", re.I), "leave_bare"),
     # one-tap buttons: "Leave OLD and join NEW" (invite while in another room), "Leave and open my own room"
     (re.compile(r"^\s*leave\s+and\s+join\s+(?:room\s+)?([A-Za-z0-9]{4})\s*[.!]*\s*$", re.I), "leave_and_join"),
     (re.compile(r"^\s*leave\s+and\s+(?:open|new)\s+(?:my\s+own\s+)?(?:shared\s+)?(?:room|game)?"
                 r"(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "leave_and_open"),
-    (re.compile(r"^\s*new(?:\s+game)?(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
-    (re.compile(r"^\s*vote(\s+cancel)?\s*[.!]*\s*$", re.I), "vote"),
-    (re.compile(r"^\s*cancel\s*[.!]*\s*$", re.I), "cancel"),
+    (re.compile(r"^\s*new\s+game(?:\s+(\d+))?\s*[.!]*\s*$", re.I), "new"),
+    (re.compile(r"^\s*new\s+(\d+)\s*[.!]*\s*$", re.I), "new"),
+    (re.compile(r"^\s*new\s*[.!]*\s*$", re.I), "new_bare"),
+    (re.compile(r"^\s*vote\s+cancel\s*[.!]*\s*$", re.I), "vote"),
+    (re.compile(r"^\s*vote\s*[.!]*\s*$", re.I), "vote_bare"),
+    (re.compile(r"^\s*cancel\s*[.!]*\s*$", re.I), "cancel_bare"),
     (re.compile(r"^\s*keep\s+playing\s*[.!]*\s*$", re.I), "keep"),
-    (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board"),
-    (re.compile(r"^\s*(scores?|leaderboard)\s*[?.!]*\s*$", re.I), "scores"),
-    (re.compile(r"^\s*(help|commands|\?)\s*[?.!]*\s*$", re.I), "help"),
-    (re.compile(r"^\s*rules\s*[?.!]*\s*$", re.I), "rules"),
-    (re.compile(r"^\s*(?:guide|how[\s-]+to[\s-]+play)\s*[?.!]*\s*$", re.I), "guide"),
+    (re.compile(r"^\s*show\s+(?:the\s+)?board\s*[?.!]*\s*$", re.I), "board"),
+    (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board_bare"),
+    (re.compile(r"^\s*(?:show\s+(?:the\s+)?scores?|leaderboard)\s*[?.!]*\s*$", re.I), "scores"),
+    (re.compile(r"^\s*scores\s*[?.!]*\s*$", re.I), "scores_bare"),
+    (re.compile(r"^\s*score\s*[?.!]*\s*$", re.I), "score_bare"),
+    (re.compile(r"^\s*(?:show\s+help|commands|\?)\s*[?.!]*\s*$", re.I), "help"),
+    (re.compile(r"^\s*help\s*[?.!]*\s*$", re.I), "help_bare"),
+    (re.compile(r"^\s*show\s+(?:the\s+)?rules\s*[?.!]*\s*$", re.I), "rules"),
+    (re.compile(r"^\s*rules\s*[?.!]*\s*$", re.I), "rules_bare"),
+    (re.compile(r"^\s*how[\s-]+to[\s-]+play\s*[?.!]*\s*$", re.I), "guide"),
+    (re.compile(r"^\s*guide\s*[?.!]*\s*$", re.I), "guide_bare"),
 ]
-# old "probe WORD" / "call WORD" still work, silently
-PREFIXED = re.compile(r"^\s*(?:probe|call)\s+([A-Za-z]+)\s*[.!?]*\s*$", re.I)
+# explicit "guess WORD [note]", "probe WORD [note]", "call WORD [note]"
+PREFIXED = re.compile(r"^\s*(?:guess|probe|call)\s+([A-Za-z]+)[.!?,]*(?:\s+(.+?))?\s*$", re.I)
 # a message that is exactly one word (trailing punctuation allowed) is a guess
 BARE = re.compile(r"^\s*([A-Za-z]+)\s*[.!?,]*\s*$")
+# active-round shared guess with a short table-talk note: "PLANT beat that" or 'PLANT "beat that"'
+GUESS_NOTE = re.compile(r"^\s*([A-Za-z]+)\s+(.+?)\s*$")
+# conversational declines between rounds / in lobby (do not auto-start a round as a guess)
+DECLINE_WORDS = frozenset({"no", "nope", "nah", "done", "stop", "pass", "later"})
+# bare single-word commands that become normal guesses during an active round when they fit the board length
+SOFT_CMD_WORDS = {
+    "new_bare": ("new", "new"),
+    "start": ("start", "start"),
+    "join_invite": ("join", "join_invite"),
+    "stay": ("stay", "stay"),
+    "solo_bare": ("solo", "solo"),
+    "rematch": ("rematch", "rematch"),
+    "video_bare": ("video", "video"),
+    "guide_bare": ("guide", "guide"),
+    "invites_bare": ("invites", "invites"),
+    "vote_bare": ("vote", "vote"),
+    "score_bare": ("score", "scores"),
+}
+# bare mid-round commands that ask with 2 buttons during ANY active round (regardless of board length)
+DISAMBIGUATE_CMDS = {
+    "board_bare": ("board", "Did you mean to guess BOARD, or show the board?", "Guess BOARD", "guess board", "Show the board", "show board"),
+    "rules_bare": ("rules", "Did you mean to guess RULES, or show the rules?", "Guess RULES", "guess rules", "Show the rules", "show rules"),
+    "help_bare": ("help", "Did you mean to guess HELP, or show help?", "Guess HELP", "guess help", "Show help", "show help"),
+    "scores_bare": ("scores", "Did you mean to guess SCORES, or show scores?", "Guess SCORES", "guess scores", "Show scores", "show scores"),
+    "leave_bare": ("leave", "Did you mean to guess LEAVE, or leave the room?", "Guess LEAVE", "guess leave", "Leave the room", "leave room"),
+    "cancel_bare": ("cancel", "Did you mean to guess CANCEL, or vote to cancel?", "Guess CANCEL", "guess cancel", "Vote to cancel", "vote cancel"),
+}
+
+
+def _clean_note(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    s = re.sub(r"\s+", " ", raw).strip()
+    if len(s) >= 2 and ((s[0] == '"' and s[-1] == '"') or (s[0] == "'" and s[-1] == "'")
+                        or (s[0] == "\u201c" and s[-1] == "\u201d") or (s[0] == "\u2018" and s[-1] == "\u2019")):
+        s = s[1:-1].strip()
+    s = s[:140].strip()
+    return s or None
+
+
+def parse_guess_note(text: str) -> tuple[str, str] | None:
+    """Parse 'WORD note...' for active shared-round table talk. Returns (word, clean_note) or None."""
+    m = GUESS_NOTE.match(text)
+    if not m:
+        return None
+    note = _clean_note(m.group(2))
+    if not note:
+        return None
+    return m.group(1), note
 # not words, but chatter: stay quiet instead of "X isn't in my word list"
 CHATTER = frozenset("lol lmao lmfao rofl ok okk haha hahaha hehe hmm hm hmmm yay wow omg thx ty tysm gg wtf "
                     "yep yea nah brb idk xd ikr smh bruh ugh aw aww yeet ez gl hf".split())
@@ -114,7 +176,8 @@ PLAY_FRIEND_RE = re.compile(r"^\s*(?:(?:start|play|new|open)\s+)?(?:a\s+)?(?:new
                             + _LEN + r"\s*[?.!]*\s*$", re.I)
 REMATCH_RE = re.compile(r"^\s*re-?match\s*[.!]*\s*$", re.I)
 NEW_LENGTH_RE = re.compile(r"^\s*(?:new|another|different|change)\s+length\s*[?.!]*\s*$", re.I)
-STAY_RE = re.compile(r"^\s*stay(?:\s+(?:here|in\s+(?:the\s+)?room))?\s*[.!]*\s*$", re.I)
+STAY_DIRECT_RE = re.compile(r"^\s*stay\s+(?:here|in\s+(?:the\s+)?room)\s*[.!]*\s*$", re.I)
+STAY_RE = re.compile(r"^\s*stay\s*[.!]*\s*$", re.I)
 QUIT_WORDS = ("quit", "exit")
 # solo phrasings: "play solo", "solo game", "new solo game 5", "start new game solo", "start new game. solo"
 SOLO_PHRASE_RE = re.compile(r"^\s*(?:(?:play|start|begin|new)\s+(?:a\s+)?(?:new\s+)?solo(?:\s+game)?|solo\s+game"
@@ -155,6 +218,8 @@ def _pre_parse(text: str) -> tuple[str, str | None] | None:
         return "rematch", None
     if NEW_LENGTH_RE.match(text):
         return "new_length", None
+    if STAY_DIRECT_RE.match(text):
+        return "stay_direct", None
     if STAY_RE.match(text):
         return "stay", None
     return None
@@ -171,6 +236,8 @@ def parse(text: str) -> tuple[str, str | None] | None:
     if m:
         extra = _start_spec(m)
         if extra is not False:
+            if extra is None and re.search(r"\bgame\b", text, re.I):
+                return "start_direct", None
             return "start", extra
     for rx, cmd in SAY_PATTERNS:
         m = rx.match(text)
@@ -180,6 +247,9 @@ def parse(text: str) -> tuple[str, str | None] | None:
             return cmd, extra
     m = PREFIXED.match(text)
     if m:
+        note = _clean_note(m.group(2))
+        if note:
+            return "explicit_guess_note", f"{m.group(1)} {note}"
         return "guess", m.group(1)
     m = BARE.match(text)
     if m:
@@ -213,7 +283,7 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return shared.create(chat, player, length=word, confirm=True)
     if cmd == "shared_join":
         return shared.join(chat, player, word or "")
-    if cmd == "start":
+    if cmd in ("start", "start_direct"):
         return shared.start(chat, word)
     if cmd == "family_set":
         return shared.set_family(chat, (word or "").lower() == "on")
@@ -221,9 +291,9 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
         return shared.invite(chat, invite_handles(word))
     if cmd == "invites":
         return shared.invites(chat)
-    if cmd in ("leave", "leave_phrase"):
+    if cmd in ("leave", "leave_phrase", "leave_direct"):
         return shared.leave(chat)
-    if cmd == "stay":
+    if cmd in ("stay", "stay_direct"):
         return shared.stay(chat)
     if cmd in ("solo", "solo_bare"):
         if cmd == "solo_bare":
@@ -263,24 +333,39 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
                            buttons=[{"label": "Leave", "value": "leave"}, {"label": "Stay", "value": "stay"}])
     if cmd == "new":
         return shared.new_in_room(chat)
-    if cmd in ("vote", "cancel"):
+    if cmd in ("vote", "cancel", "vote_cancel"):
         return shared.vote(chat)
     if cmd == "keep":
         return shared.keep_playing(chat)
-    if cmd == "board":
+    if cmd in ("board", "show_board"):
         return shared.status(chat)
-    if cmd == "scores":
+    if cmd in ("scores", "show_scores"):
         return shared.scores(chat)
-    if cmd == "rules":
+    if cmd in ("rules", "show_rules"):
         return {"status": "rules", "message": shared.SHARED_RULES, "renders": []}
-    if cmd == "help":
+    if cmd in ("help", "show_help"):
         return game.help_text()
     if cmd == "guide":
         return game.guide()
     if cmd == "video":
         return game.video()
+    if cmd in ("guess_note", "explicit_guess_note"):
+        w, _, note = (word or "").partition(" ")
+        if cmd == "guess_note":
+            if not rules.is_word(w) and w.lower() in CHATTER:
+                return {"status": "ignored", "message": "", "renders": []}
+            rec, body, alt = shared._act(chat, "state")
+            if body is None:
+                return alt
+            if body["state"].get("status") != "active":
+                return {"status": "ignored", "message": "", "renders": []}
+        return shared.guess(chat, w, bare=(cmd == "guess_note"), note=note or None)
     if cmd in ("bare", "guess"):
         w = word or ""
+        if cmd == "bare" and w.lower() in DECLINE_WORDS and shared.current_room(chat):
+            rec, body, alt = shared._act(chat, "state")
+            if body is not None and body["state"].get("status") in ("over", "lobby"):
+                return shared.not_now(chat)
         if cmd == "bare" and not rules.is_word(w) and w.lower() in CHATTER:
             return {"status": "ignored", "message": "", "renders": []}
         if cmd == "bare" and w.lower() in QUIT_WORDS and shared.current_room(chat):
@@ -407,17 +492,17 @@ def chat_theme(chat: str) -> str:
         return "dark" if st.get("theme") == "dark" else "light"
 
 
-def _active_round_length(chat: str) -> tuple[int | None, dict | None]:
+def _active_round_length(chat: str, bubble_gone: bool = False) -> tuple[int | None, dict | None]:
     """Length of the active round this chat is playing (solo or shared), or None outside a round.
-    Returns (length, error result) when a shared room's state can't be read."""
+    Returns (length, error/gone result) when a shared room's state can't be read."""
     if shared.current_room(chat):
         try:
-            rec, body, alt = shared._act(chat, "state")
+            rec, body, alt = shared._act(chat, "state", sync_name=False)
         except shared.ServerError:
             return None, {"status": "error", "renders": [],
                           "message": "Couldn't reach the Nota server. Try again in a moment."}
         if body is None:
-            return None, None  # the room is gone: no round is running
+            return None, (alt if bubble_gone and alt.get("status") == "room_closed" else None)
         st = body["state"]
         return (int(st["length"]) if st.get("status") == "active" and st.get("length") else None), None
     with locked_chat(chat) as st:
@@ -465,8 +550,8 @@ def _theme_request(cmd: str, word: str | None, chat: str) -> tuple[str | None, d
         length, err = _active_round_length(chat)
         if err is not None:
             return None, err
-        if length == THEME_WORD_LENGTH[w]:
-            return None, None  # an active round of that length: it's a guess
+        if length is not None and len(w) <= length:
+            return None, None  # active round where this word fits: it's a guess
         return w, None
     return None, None
 
@@ -522,15 +607,44 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     return out
 
 
+def _disambiguate(cmd: str) -> dict:
+    _, q, l1, v1, l2, v2 = DISAMBIGUATE_CMDS[cmd]
+    return {
+        "status": "disambiguate",
+        "message": q,
+        "question": q,
+        "buttons": [{"label": l1, "value": v1}, {"label": l2, "value": v2}],
+        "renders": [],
+    }
+
+
 def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: float | None = None,
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
+    in_room = shared.current_room(chat) is not None
+    # Soft single-word commands: treat as normal guesses mid-round whenever they fit the board length
+    if cmd in SOFT_CMD_WORDS and word is None:
+        bare_w, fallback_cmd = SOFT_CMD_WORDS[cmd]
+        length, err = _active_round_length(chat, bubble_gone=True)
+        if err is not None:
+            return finish(err, chat, cmd)
+        if length is not None and len(bare_w) <= length:
+            cmd, word = "bare", bare_w
+        else:
+            cmd = fallback_cmd
+    # The 6 mid-round commands: ask with 2 buttons during ANY active round (regardless of board length)
+    elif cmd in DISAMBIGUATE_CMDS and word is None:
+        length, err = _active_round_length(chat, bubble_gone=True)
+        if err is not None:
+            return finish(err, chat, cmd)
+        if length is not None:
+            return finish(_disambiguate(cmd), chat, cmd)
+        cmd = DISAMBIGUATE_CMDS[cmd][0]
     if cmd == "guide":
         return finish(game.guide(), chat, "guide")
     if cmd == "video":
         return finish(game.video(), chat, "video")
-    if cmd == "help":
+    if cmd in ("help", "show_help"):
         return finish(game.help_text(), chat, "help")
-    in_room = shared.current_room(chat) is not None
     if cmd == "solo_bare" and not in_room:
         active, _, last = _solo_state(chat)
         if active:
@@ -546,11 +660,13 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         return finish(_solo_new(chat, player, word, now, msg_id), chat, cmd)
     if cmd == "leave_play_solo" and not in_room:
         return finish(leave_and_play_solo(chat, player, word, now, msg_id), chat, cmd)
-    if cmd == "leave_phrase" and not in_room:
+    if cmd in ("leave_phrase", "leave_direct") and not in_room:
         return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # not in a room: chatter
+    if cmd == "guess_note" and not in_room:
+        return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)
     if cmd == "ask_new_game" and not in_room:
         return finish(shared.ask_new_game(word), chat, cmd)
-    if cmd == "stay" and not in_room:
+    if cmd in ("stay", "stay_direct") and not in_room:
         cmd, word = "bare", "stay"  # outside a room, an ordinary word
     if cmd == "new_length" and not in_room:
         if _solo_active(chat):
@@ -577,7 +693,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                     _solo_seen_put(chat, msg_id, res)
             return finish(res, chat, cmd)
         # otherwise fall through: bare "dark" / "light" is a guess in an active round of its own length
-    if cmd == "join_invite":
+    if cmd in ("join_invite", "join_invite_direct"):
         if in_room:
             cmd, word = "bare", "JOIN"  # in a room, a lone "join" is just a word, as before
         else:
@@ -642,6 +758,17 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
     rng = random.Random(seed) if seed is not None else None
     if cmd == "probe" or cmd == "call":  # old names for guess
         cmd = "guess"
+    if cmd == "explicit_guess_note":
+        w, _, _ = (word or "").partition(" ")
+        cmd, word = "guess", w
+    if cmd == "vote_cancel":
+        cmd = "vote"
+    elif cmd == "show_board":
+        cmd = "board"
+    elif cmd == "show_scores":
+        cmd = "scores"
+    elif cmd == "show_rules":
+        cmd = "rules"
     if cmd == "rules":
         res = game.rules_text()
     elif cmd == "help":
@@ -684,6 +811,18 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                         for k in list(seen)[: len(seen) - game.SEEN_CAP]:
                             del seen[k]
     return finish(_solo_buttons(res, chat), chat, cmd)
+
+
+def say(text: str, chat: str, player: str | None, now: float | None = None, msg_id: str | None = None) -> dict:
+    """Route one chat message through Nota (commands, guesses, or active-round guess + note)."""
+    parsed = parse(text)
+    if parsed:
+        cmd, word = parsed
+        return run(cmd, chat, player, word, now, msg_id)
+    gn = parse_guess_note(text)
+    if gn:
+        return run("guess_note", chat, player, f"{gn[0]} {gn[1]}", now, msg_id)
+    return finish({"status": "ignored", "message": "", "renders": []}, chat, "say")
 
 
 def main(argv=None) -> int:
@@ -812,14 +951,11 @@ def main(argv=None) -> int:
     elif a.cmd == "server":
         out = {"status": "ok", "server": shared.server_url()}
     elif a.cmd == "say":
-        parsed = parse(a.text)
-        if not parsed:
-            out = finish({"status": "ignored", "message": "", "renders": []}, a.chat, "say")
-        else:
-            cmd, word = parsed
-            out = run(cmd, a.chat, a.player, word, a.now, a.msg)
+        out = say(a.text, a.chat, a.player, a.now, a.msg)
     else:
-        out = run(a.cmd, a.chat, getattr(a, "player", None),
+        direct_map = {"board": "show_board", "scores": "show_scores", "rules": "show_rules",
+                      "help": "show_help", "vote": "vote_cancel"}
+        out = run(direct_map.get(a.cmd, a.cmd), a.chat, getattr(a, "player", None),
                   getattr(a, "length", None) if a.cmd == "new" else getattr(a, "word", None),
                   a.now, a.msg, getattr(a, "secret", None), getattr(a, "seed", None))
     print(json.dumps(out, ensure_ascii=False))

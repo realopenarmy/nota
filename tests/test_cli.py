@@ -21,12 +21,12 @@ def test_parse():
     assert parse("new shared game 6") == ("shared_new", "6")
     assert parse("new shared 4") == ("shared_new", "4")
     assert parse("vote cancel") == ("vote", None)
-    assert parse("scores") == ("scores", None)
-    assert parse("rules") == ("rules", None)
-    assert parse("help") == ("help", None) and parse("?") == ("help", None) and parse("commands") == ("help", None)
-    assert parse("Help!") == ("help", None) and parse("commands?") == ("help", None)
-    assert parse("guide") == ("guide", None)
-    assert parse("Guide!") == ("guide", None)
+    assert parse("scores") == ("scores_bare", None) and parse("show scores") == ("scores", None)
+    assert parse("rules") == ("rules_bare", None) and parse("show rules") == ("rules", None)
+    assert parse("help") == ("help_bare", None) and parse("?") == ("help", None) and parse("commands") == ("help", None)
+    assert parse("Help!") == ("help_bare", None) and parse("commands?") == ("help", None)
+    assert parse("guide") == ("guide_bare", None)
+    assert parse("Guide!") == ("guide_bare", None)
     assert parse("how to play") == ("guide", None)
     assert parse("How-to-play?") == ("guide", None)
     assert parse("the guide") is None
@@ -38,7 +38,7 @@ def test_parse():
     assert parse("probe stone") == ("guess", "stone")
     assert parse("CALL Planet") == ("guess", "Planet")
     # chatter that is not a single word is not for Nota
-    for chatter in ("nice one lol", "I think it's planet", "hello there", "probe two words", "call me later",
+    for chatter in ("nice one lol", "I think it's planet", "hello there",
                     "12345", "st0ne", "caf\u00e9", ""):
         assert parse(chatter) is None, chatter
 
@@ -92,10 +92,10 @@ def test_chatter_and_idle_words_stay_quiet():
 
 def test_commands_beat_guesses():
     cli.run("new", "c", "@a", now=1, secret="PLANET")
-    assert say("c", "@a", "board", 2)["status"] == "board"
-    assert say("c", "@a", "scores", 3)["status"] == "scores"
-    assert say("c", "@a", "help", 4)["status"] == "help"
-    assert say("c", "@a", "new", 5)["status"] == "game_active"
+    assert say("c", "@a", "board", 2)["status"] == "disambiguate" and say("c", "@a", "show board", 2)["status"] == "board"
+    assert say("c", "@a", "scores", 3)["status"] == "disambiguate" and say("c", "@a", "show scores", 3)["status"] == "scores"
+    assert say("c", "@a", "help", 4)["status"] == "disambiguate" and say("c", "@a", "show help", 4)["status"] == "help"
+    assert say("c", "@a", "new", 5)["status"] == "probed" and say("c", "@a", "new game", 5)["status"] == "game_active"
 
 
 def test_idempotent_msg_ids():
@@ -192,7 +192,9 @@ def test_guide_attaches_the_pdf_not_an_image():
 def test_guide_is_a_command_during_a_game():
     cli.run("new", "g2", "@a", secret="PLANT")
     r = say("g2", "@a", "guide", 1)
-    assert r["status"] == "guide" and r["files"]
+    assert r["status"] == "wrong_call"  # bare guide fits a 5-letter board, so it is a guess mid-round
+    r2 = say("g2", "@a", "how to play", 1)
+    assert r2["status"] == "guide" and r2["files"]
     r = say("g2", "@a", "plant", 2)
     assert r["status"] == "won"
 
@@ -201,6 +203,8 @@ def test_help_is_a_command_anytime_and_does_not_use_a_turn():
     cli.run("new", "h1", "@a", secret="PLANT")
     before = cli.run("board", "h1", None)
     r = say("h1", "@a", "help", 1)
+    assert r["status"] == "disambiguate"
+    r = say("h1", "@a", "show help", 1)
     assert r["status"] == "help"
     assert r["message"] == __import__("nota.game", fromlist=["HELP_TEXT"]).HELP_TEXT
     assert "new game 5" in r["message"] and "invite @handle" in r["message"]
@@ -296,8 +300,8 @@ def test_playbook_and_guide_describe_the_handle_reminders():
 # ---------- 2026-12-18.2: shorter setup and invite messages ----------
 
 def test_video_command_sends_the_explainer(tmp_path):
-    assert cli.parse("video") == ("video", None)
-    assert cli.parse("Video!") == ("video", None)
+    assert cli.parse("video") == ("video_bare", None)
+    assert cli.parse("Video!") == ("video_bare", None)
     assert cli.parse("watch the video") == ("video", None)
     r = say("v", "@a", "video", 1)
     assert r["status"] == "video" and r["message"] == "Here's the how-to-play video."

@@ -116,3 +116,31 @@ test("host opening word sends game_started to others without duplicate board_upd
   assert.deepEqual(to(sent, "game_started"), ["cy"]);
   assert.deepEqual(to(sent, "board_updated"), []);
 });
+
+test("turn-attached chat note is sanitized, stored on row, and relayed on your_turn and board_updated", async () => {
+  const { room, tokens, sent } = await newRoom({ players: ["ana", "ben", "cy"] });
+  const r = await room.guess(tokens.ana, "ant", '  "beat that 😂"  ');
+  assert.equal(r.body.status, "wrong_call");
+  assert.equal(r.body.note, "beat that 😂");
+  assert.equal(r.body.state.rows[0].note, "beat that 😂");
+  const yt = sent.find((s) => s.type === "your_turn")!;
+  assert.equal(yt.to, "ben");
+  assert.equal(yt.extra.note, "beat that 😂");
+  assert.equal(yt.extra.by, "ana");
+  const bu = sent.find((s) => s.type === "board_updated")!;
+  assert.equal(bu.to, "cy");
+  assert.equal(bu.extra.note, "beat that 😂");
+  assert.equal(bu.extra.by, "ana");
+});
+
+test("turn-attached chat note is capped at 140 chars and relayed on winning guess", async () => {
+  const { room, tokens, sent } = await newRoom({ players: ["ana", "ben"] });
+  const longNote = "x".repeat(200);
+  const w = await room.guess(tokens.ana, "planet", longNote);
+  assert.equal(w.body.status, "won");
+  assert.equal(w.body.note.length, 140);
+  assert.equal(w.body.state.last.note.length, 140);
+  const go = sent.find((s) => s.type === "game_over")!;
+  assert.equal(go.extra.note.length, 140);
+  assert.equal(go.extra.by, "ana");
+});

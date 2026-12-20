@@ -177,7 +177,7 @@ Joining with the code works too (2 to 8 players). The reply is the same as plain
 
 `not now`
 
-Leaves an invite for later (it's what the Not now button sends). The invite stays until it expires; type `join` or `invites` when you're ready.
+Leaves an invite for later, or parks the room quietly between rounds (it's what the Not now button sends). Between rounds, conversational words like `no`, `nope`, `done`, or `later` also park the room instead of starting a new round.
 
 `invites`
 
@@ -189,27 +189,26 @@ Nota: Invites waiting: 1. @ana · room K7P3 · 5 letters · 23h left. Type join 
 Once a friend has joined, the host plays a word to start the round. That word is their first guess (a typo or non-word is rejected and nothing starts). The room keeps its length and speed. Same between rounds. If the host is still alone: "Waiting for a friend to join: invite @handle or share code K7P3." If a friend types a word first: "Waiting for Ana to start the game."
 
 You: `crane`  
-Nota: Everyone's in · K7P3 · round 1 · 5 letters. Ana calls CRANE: 1–0. Not it. Your turn, Ben (5:00). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
+Nota: (sends the updated board image; the next player's board shows a YOUR TURN badge)
 
-A clue word counts as your guess too. Ana's own reply to a clue: "Ana · ANT 3–0. Ben's turn now." A second guess in a row is refused with whose turn it is. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
+Add a short note right after your guess (up to 140 characters) for table talk with zero clutter:
 
-The host can type `fast` (or `normal`) in the lobby to set the turn speed without starting, then play a word. `start`, `start 5`, and `start 5 fast` still start a round with an empty board.
+You: `plant beat that`  
+Nota: @ana: beat that (right above the updated board image for everyone else)
 
-You: `fast`  
-Nota: Fast turns are on: 2 min per turn, with the 1-min warning 1 minute before the end. Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word.
+A clue word counts as your guess too. A second guess in a row is refused with whose turn it is. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
+
+`start` or `start 5` starts a round with an empty board.
 
 You: `start 5`  
-Nota: K7P3 · round 1 · 5 letters · 5 min turns. Your turn, Ana (5:00). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
+Nota: K7P3 · round 1 · 5 letters · 1 min turns. Your turn, Ana (1:00).
 
-You: `start 5 fast`  
-Nota: K7P3 · round 1 · 5 letters · 2 min turns. Your turn, Ana (2:00). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
+`board` (or `show board`)
 
-`board`
+See the board and whose turn it is. During an active round, bare `board`, `rules`, `help`, `scores`, `leave`, and `cancel` ask with two buttons whether you meant to guess the word or run the command. You can also type `guess <word>` anytime.
 
-See the board and whose turn it is.
-
-You: `board`  
-Nota: K7P3 · round 1 · 5 letters. Your turn, Ana (4:12). One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.
+You: `show board`  
+Nota: K7P3 · round 1 · 5 letters. Your turn, Ana (0:42).
 
 `leave`
 
@@ -221,7 +220,7 @@ Nota: You left K7P3. Type new game or new shared game.
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
 - **Your turn.** One guess per turn, then the turn passes to the next player, whether it was a clue or a call. A word of the full length is your call: right wins. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
-- **Timer.** Each turn is 5 minutes with 2 or 3 players, and 3 minutes with 4 or more players. The "1 min left" note comes inside that time (at 4:00 of a 5-minute turn, or 2:00 of a 3-minute turn), and the turn is skipped when the time is up. Type `fast` in the lobby, or `start 5 fast`, for 2-minute turns, with the warning at 1:00. Later rounds keep that speed until the host types `normal`. If nobody plays for two full rounds, the game stops and shows the word.
+- **Timer.** Every turn is 1 minute (with a quiet 15-second server delivery buffer and no mid-turn warning). If you do not play in time, your turn is skipped. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** After each guess, every other player in the room gets the updated board picture with a short line saying who played and whose turn is next (the board lists the players and underlines whoever's turn it is in red; in a 2-player game, the other player is already next). Nota sets up and repairs its turn alerts automatically. No alerts or invite cards arriving? Your Nota's owner can type `setup status`: Nota sends a quiet test ping to its alert link and repairs it if it's broken (asking first only if the owner paused the routine).
 - **Ending a round.** First right call wins 1 point. Mid-round, `vote cancel` (or `cancel`) ends the round when more than half of the players vote. The other players' Notas are told right away ("@x wants to cancel the game (1 of 2 votes). Type vote cancel to agree, or keep playing to clear the vote.", with Cancel the game / Keep playing buttons), and everyone gets the result when it passes. Tapping **Keep playing** (or typing `keep playing`) clears the cancel votes for the round and tells the others ("@y wants to keep playing. The cancel vote was cleared."), so a later `vote cancel` starts from zero. If you repeat your own `vote cancel` while it is still pending, the players who haven't voted are reminded (at most once a minute). Your own reply tells you that you can type `leave` to quit right away (in a 2-player game that ends it; with 3 or more only you drop out); with only one player left, it ends at once and closes the room. Then, for example: "Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word. Friends can join K7P3 or invite @handle." (the host sees this; everyone else sees "Waiting for Ana to start the game.") The room keeps its own scores.
 - **Closing a room.** In the lobby or after a round, the host types `vote cancel` (or `cancel`) to close the room for everyone. Anyone else who types it just leaves. Nota says "Room K7P3 is closed. Type new game or new shared game."

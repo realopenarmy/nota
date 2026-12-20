@@ -160,18 +160,21 @@ def test_bare_dark_and_light_outside_and_inside_matching_rounds():
     assert r["image"] and r["image"].endswith("-dark.jpg")
     assert _brightness(r["image"], CORNER) < 60
 
-    # 5-letter round: bare "light" is a guess, bare "dark" switches the theme
+    # 5-letter round: both bare "light" (5) and "dark" (4) fit the board, so both are guesses; "dark mode" switches
     chat = "s3"
     cli.run("new", chat, "@a", None, now=1, secret="STONE")
     r = _say(chat, "light")
     assert r["status"] in ("probed", "called", "wrong_call") and cli.chat_theme(chat) == "light"
     r = _say(chat, "dark")
+    assert r["status"] in ("probed", "called", "wrong_call") and cli.chat_theme(chat) == "light"
+    r = _say(chat, "dark mode")
     assert r["status"] == "theme_set" and cli.chat_theme(chat) == "dark"
-    # 6-letter round: both bare words switch the theme
+    # 3-letter round: neither "dark" (4) nor "light" (5) fits, so both switch the theme
     chat = "s4"
-    cli.run("new", chat, "@a", None, now=1, secret="PLANET")
-    assert _say(chat, "dark")["status"] == "theme_set"
+    cli.run("new", chat, "@a", None, now=1, secret="CAT")
     assert _say(chat, "light")["status"] == "theme_set" and cli.chat_theme(chat) == "light"
+    assert _say(chat, "dark")["status"] == "theme_set" and cli.chat_theme(chat) == "dark"
+    assert _say(chat, "light mode")["status"] == "theme_set" and cli.chat_theme(chat) == "light"
 
 
 def test_theme_persists_across_solo_rounds_and_new_games():
@@ -204,22 +207,22 @@ def test_shared_theme_follows_the_same_rules(fake):
     # lobby: bare dark switches
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", length=None, turn=None)})
     assert say("dark")["status"] == "theme_set" and cli.chat_theme(chat) == "dark"
-    # active 5-letter round: bare light is a guess; bare dark and "light mode" switch
+    # active 5-letter round: both bare light (5) and dark (4) fit the board so both are guesses; "light mode" switches
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(length=5)})
     fake.replies["guess"] = (200, {"ok": True, "status": "probed", "word": "LIGHT", "a": 1, "b": 0, "state": state(length=5)})
     r = say("light")
     assert r["status"] != "theme_set" and cli.chat_theme(chat) == "dark"
     assert any("guess" in p for p, _ in fake.calls)
     r = say("dark")
-    assert r["status"] == "theme_set" and r["image"] and r["image"].endswith("-dark.jpg")
+    assert r["status"] != "theme_set" and cli.chat_theme(chat) == "dark"
     r = say("light mode")
     assert r["status"] == "theme_set" and cli.chat_theme(chat) == "light"
     assert r["image"] and not r["image"].endswith("-dark.jpg")
-    # active 4-letter round: bare dark is a guess, bare light switches
+    # active 4-letter round: bare dark (4) is a guess, bare light (5 > 4) switches
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(length=4)})
     fake.replies["guess"] = (200, {"ok": True, "status": "probed", "word": "DARK", "a": 1, "b": 0, "state": state(length=4)})
     assert say("dark")["status"] != "theme_set" and cli.chat_theme(chat) == "light"
     assert say("light")["status"] == "theme_set"
-    r = say("board")
+    r = say("show board")
     assert r["image"] and not r["image"].endswith("-dark.jpg")
 

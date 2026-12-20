@@ -4,60 +4,55 @@ import { later, newRoom } from "./room-harness.ts";
 
 const MIN = 60_000;
 
-/** Turn timing as offsets from the turn start: [warning, skip] in ms. */
+const TURN_SERVER_MS = 75_000; // 60s player time + 15s quiet delivery buffer
+
+/** Turn timing as offsets from the turn start: [deadline, skip] in ms. */
 function timing(state: { turn: { started: number; deadline: number; skip_at: number } }) {
   const t = state.turn;
   return [t.deadline - t.started, t.skip_at - t.started];
 }
 
-test("normal pace, 2-3 players: 5-minute turns, warning at 4:00, skip at 5:00", async () => {
-  for (const players of [["ana", "ben"], ["ana", "ben", "cy"]]) {
-    const { room, tokens } = await newRoom({ players });
-    const st = (await room.state(tokens.ana)).body.state;
-    assert.deepEqual(timing(st), [4 * MIN, 5 * MIN]);
-    assert.equal(st.limits.turn_s, 300);
-  }
-});
-
-test("normal pace, 4+ players: 3-minute turns, warning at 2:00, skip at 3:00", async () => {
-  for (const players of [["ana", "ben", "cy", "dee"], ["ana", "ben", "cy", "dee", "eli"]]) {
+test("all room sizes use 1-minute turns (75s server-side with 15s buffer) and no mid-turn warning", async () => {
+  for (const players of [["ana", "ben"], ["ana", "ben", "cy"], ["ana", "ben", "cy", "dee"], ["ana", "ben", "cy", "dee", "eli"]]) {
     const { room, tokens, sent } = await newRoom({ players });
     const st = (await room.state(tokens.ana)).body.state;
-    assert.deepEqual(timing(st), [2 * MIN, 3 * MIN]);
-    assert.equal(st.limits.turn_s, 180);
-    // the warning and the skip really fire at those times
-    await later(2 * MIN - 5_000, () => room.state(tokens.ana));
-    await room.alarm();
+    assert.deepEqual(timing(st), [TURN_SERVER_MS, TURN_SERVER_MS]);
+    assert.equal(st.limits.turn_s, 60);
+    assert.equal(st.limits.grace_s, 0);
+    // no one_minute_left warning fires before skip
+    await later(MIN + 5_000, () => room.alarm());
     assert.equal(sent.filter((s) => s.type === "one_minute_left").length, 0);
-    await later(2 * MIN + 1_000, () => room.alarm());
-    assert.deepEqual(sent.filter((s) => s.type === "one_minute_left").map((s) => s.to), ["ana"]);
-    await later(3 * MIN + 1_000, () => room.alarm());
+    assert.equal(sent.filter((s) => s.type === "turn_skipped").length, 0);
+    // skip fires after the full 75s
+    await later(TURN_SERVER_MS + 1_000, () => room.alarm());
+    assert.equal(sent.filter((s) => s.type === "one_minute_left").length, 0);
     assert.equal(sent.filter((s) => s.type === "turn_skipped").length, 1);
   }
 });
 
-test("fast pace: 2-minute turns, warning at 1:00, skip at 2:00, for any room size", async () => {
-  for (const players of [["ana", "ben"], ["ana", "ben", "cy", "dee"]]) {
-    const { room, tokens } = await newRoom({ players, started: false });
-    await room.start(tokens.ana, undefined, "fast");
+test("fast and normal pace stay accepted and both use 1-minute turns", async () => {
+  for (const pace of ["fast", "normal"]) {
+    const { room, tokens } = await newRoom({ players: ["ana", "ben"], started: false });
+    await room.start(tokens.ana, undefined, pace);
     const st = (await room.state(tokens.ana)).body.state;
-    assert.deepEqual(timing(st), [1 * MIN, 2 * MIN]);
-    assert.equal(st.limits.turn_s, 120);
+    assert.deepEqual(timing(st), [TURN_SERVER_MS, TURN_SERVER_MS]);
+    assert.equal(st.limits.turn_s, 60);
   }
 });
 
-test("the next turn gets the same timing after a guess", async () => {
+test("the next turn gets the same 1-minute timing after a guess", async () => {
   const { room, tokens } = await newRoom({ players: ["ana", "ben", "cy", "dee"] });
   await room.guess(tokens.ana, "stone");
   const st = (await room.state(tokens.ben)).body.state;
   assert.equal(st.turn.player, "ben");
-  assert.deepEqual(timing(st), [2 * MIN, 3 * MIN]);
+  assert.deepEqual(timing(st), [TURN_SERVER_MS, TURN_SERVER_MS]);
 });
 
-test("custom short test timers: the turn length is the total, warning one grace before the end", async () => {
+test("custom short test timers: turn length is used as is with no mid-turn warning", async () => {
   const { room, tokens } = await newRoom({ players: ["ana", "ben", "cy", "dee"], test: { turn_s: 8, grace_s: 4 } });
   const st = (await room.state(tokens.ana)).body.state;
-  assert.deepEqual(timing(st), [4_000, 8_000]);
+  assert.deepEqual(timing(st), [8_000, 8_000]);
+  assert.equal(st.limits.turn_s, 8);
 });
 
 test("family-friendly mode is off by default: a crude word is a normal guess", async () => {

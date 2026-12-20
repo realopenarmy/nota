@@ -764,9 +764,12 @@ def _left(st: dict) -> str:
     t = st.get("turn") or {}
     if not t:
         return ""
-    end = t["skip_at"] if t.get("nudged") else t["deadline"]
+    end = t.get("skip_at") or t.get("deadline") or st["now"]
     s = max(0, (end - st["now"]) / 1000)
-    return "<1 min" if s < 60 else f"{int(s // 60)}:{int(s % 60):02d}"
+    limit_s = (st.get("limits") or {}).get("turn_s")
+    if limit_s:
+        s = min(s, limit_s)
+    return f"{int(s // 60)}:{int(s % 60):02d}"
 
 
 def _turn_line(st: dict) -> str:
@@ -774,11 +777,21 @@ def _turn_line(st: dict) -> str:
     if not t:
         return ""
     if t.get("you"):
-        n = st["length"]
-        art = "an" if n in (8, 11, 18) else "a"
-        return (f"Your turn, {st['you']} ({_left(st)}). "
-                f"One guess per turn: any word up to {n} letters gets a clue; {art} {n}-letter word is your call.")
+        return f"Your turn, {st['you']} ({_left(st)})."
     return f"{t['player']}'s turn ({_left(st)})."
+
+
+def _row_note_line(st: dict) -> str:
+    """If the latest row on the board carries a chat note from another player, return 'player: note' (no quotes)."""
+    rows = st.get("rows") or []
+    if not rows:
+        return ""
+    r = rows[-1]
+    note = (r.get("note") or "").strip()
+    sender = r.get("player") or ""
+    if not note or not sender or sender == st.get("you"):
+        return ""
+    return f"{sender}: {note}"
 
 
 def _last_move(st: dict) -> str:
@@ -842,14 +855,16 @@ def _plural(n: int, word: str, many: str | None = None) -> str:
 
 def board_spec(st: dict) -> dict:
     t = st.get("turn") or {}
+    yt = bool(st.get("status") == "active" and t.get("you"))
     return {
         "kind": "board",
         "game": f"{st['code']}-r{st['round']}",
-        "tag": f"t{t.get('seq', 0)}{'n' if t.get('nudged') else ''}-{st['status']}",
+        "tag": f"t{t.get('seq', 0)}{'n' if t.get('nudged') else ''}{'-yt' if yt else ''}-{st['status']}",
         "length": st["length"],
         "room": st["code"],
         "rows": [{k: r[k] for k in ("player", "word", "a", "b", "kind", "color")} for r in st["rows"]],
         "players": [{"name": p["name"], "color": p["color"], "turn": p["turn"]} for p in st["players"]],
+        "your_turn": yt,
         "hint": "type any word on your turn  \u00b7  vote cancel",
     }
 
@@ -939,10 +954,14 @@ def _state_res(status: str, st: dict, message: str) -> dict:
 
 
 def rematch_buttons(st: dict) -> list[dict] | None:
-    """Between rounds, the host gets Rematch (same length) and New length; others get nothing."""
+    """Between rounds, the host gets Rematch, New length, and Not now; others get nothing."""
     if st.get("status") != "over" or not st.get("host") or st.get("host") != st.get("you"):
         return None
-    return [{"label": "Rematch", "value": "rematch"}, {"label": "New length", "value": "new length"}]
+    return [
+        {"label": "Rematch", "value": "rematch"},
+        {"label": "New length", "value": "new length"},
+        {"label": "Not now", "value": "not now"},
+    ]
 
 
 def with_rematch(res: dict, st: dict) -> dict:
@@ -983,7 +1002,7 @@ def with_catch_up(chat: str, res: dict) -> dict:
         return res
     _backfill_chat(chat)
     status = res.get("status")
-    if status in ("error", "rate_limited", "left", "room_closed", "help", "rules", "guide", "scores"):
+    if status in ("error", "rate_limited", "left", "room_closed", "help", "rules", "disambiguate", "guide", "scores"):
         return res
     fp = res.get("fingerprint")
     if fp and _shown(chat) == fp:
@@ -1198,12 +1217,12 @@ def join(chat: str, player: str, code_raw: str) -> dict:
     return _res("shared_joined", msg, room=st["code"], fingerprint=_fingerprint(st))
 
 
-def _act(chat: str, path: str, extra: dict | None = None, retry: bool = True) -> tuple[dict, dict | None, dict]:
+def _act(chat: str, path: str, extra: dict | None = None, retry: bool = True, sync_name: bool = True) -> tuple[dict, dict | None, dict]:
     """Run a room action. Returns (record copy, body or None when the room is gone, gone-result)."""
     with membership(chat) as rec:
         if not rec.get("room"):
             return {}, None, _res("ignored", "")
-        if path != "leave":
+        if path != "leave" and sync_name:
             _sync_name(rec)
         code, body = call(f"/rooms/{rec['room']}/{path}", {"token": rec["token"], **(extra or {})},
                           retry=retry, server=rec.get("server"))
@@ -1440,19 +1459,17 @@ def set_pace(chat: str, pace: str) -> dict:
     if s in ("not_host", "bad_pace"):
         return _res("rejected", body.get("message") or "Turn speed is fast or normal.")
     st = body["state"]
-    mins = int(st["limits"]["turn_s"] // 60) or st["limits"]["turn_s"]
     ready = len(st.get("players") or []) >= 2
-    if pace == "fast":
-        hint = HOST_START if ready else "Play a word once a friend joins, or type start 5."
-        msg = f"Fast turns are on: {mins} min per turn, with the 1-min warning 1 minute before the end. {hint}"
-    else:
-        hint = HOST_START if ready else "Play a word once a friend joins, or type start 5 fast."
-        msg = f"{mins} min turns are on. {hint}"
+    hint = HOST_START if ready else "Play a word once a friend joins, or type start 5."
+    msg = f"Turns are 1 minute for every game now. {hint}"
     return _res("pace_set", msg, fingerprint=_fingerprint(st))
 
 
-def guess(chat: str, word: str, bare: bool = False) -> dict:
-    rec, body, alt = _act(chat, "guess", {"word": word}, retry=False)
+def guess(chat: str, word: str, bare: bool = False, note: str | None = None) -> dict:
+    payload = {"word": word}
+    if note:
+        payload["note"] = note
+    rec, body, alt = _act(chat, "guess", payload, retry=False)
     if body is None:
         return alt
     st = body["state"]
@@ -1483,19 +1500,19 @@ def guess(chat: str, word: str, bare: bool = False) -> dict:
     if s == "repeat":
         who = "you" if body["by"] == me else body["by"]
         return _res("repeat", f"{body['word']} was already tried by {who}: {body['a']}\u2013{body['b']}.")
-    pair = f"{body['a']}\u2013{body['b']}"
     if body.get("opened") and s in ("won", "wrong_call", "probed"):
+        if s == "won":
+            return _state_res("won", st, _over_text(st))
         if s == "wrong_call" and body.get("kind") == "probe":
-            s = "probed"  # a clue word: same client status as before, now with the turn passed
-        return _state_res(s, st, _opened_message(st, "wrong_call" if body.get("kind") == "probe" else s, body))
+            s = "probed"
+        return _state_res(s, st, "")
     if s == "won":
         return _state_res("won", st, _over_text(st))
     if s == "wrong_call" and body.get("kind") == "probe":  # a clue word: it used the turn too
-        return _state_res("probed", st, f"{me} \u00b7 {body['word']} {pair}. {body['next']}'s turn now.")
+        return _state_res("probed", st, "")
     if s == "wrong_call":
-        return _state_res("wrong_call", st, f"{me} calls {body['word']}: {pair}. Not it. {body['next']}'s turn now.")
-    # a server older than 2026-12-12.2 keeps the turn after a clue word
-    return _state_res("probed", st, f"{me} \u00b7 {body['word']} {pair}. Still your turn ({_left(st)}).")
+        return _state_res("wrong_call", st, "")
+    return _state_res("probed", st, "")
 
 
 def vote(chat: str) -> dict:
@@ -1747,7 +1764,20 @@ def keep_playing(chat: str) -> dict:
 
 
 def not_now(chat: str) -> dict:
-    """'not now' (the second invite button): the invite stays pending. Quiet when no invite is waiting."""
+    """'not now': between rounds or in a lobby, park the room quietly; otherwise keep any pending invite waiting."""
+    if current_room(chat):
+        try:
+            rec, body, alt = _act(chat, "state")
+        except ServerError:
+            body = None
+        if body is not None:
+            st = body["state"]
+            if st.get("status") in ("over", "lobby"):
+                if st.get("host") == st.get("you"):
+                    msg = "Got it. Type start whenever you want another round, or leave to close the room."
+                else:
+                    msg = "Got it. Type leave if you want to leave the room."
+                return _res("not_now", msg, room=st["code"], fingerprint=_fingerprint(st))
     try:
         d, inv = _my_invites()
     except ServerError:
@@ -1977,29 +2007,39 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
     turn = st.get("turn") or {}
     active = st["status"] == "active"
     if t == "your_turn":
-        skip = f"{ev['after_skip']} ran out of time. " if ev.get("after_skip") else ""
+        skip = f"{ev['after_skip']} ran out of time." if ev.get("after_skip") else ""
         if not (active and turn.get("you")):
             # Still show the board: a late wake shouldn't stay silent after a move.
-            return _state_res("catch_up", st, f"{skip}The board has moved on. {_catch_up_message(st)}")
-        opened = _opening_line(st) if len(st.get("rows") or []) == 1 else ""
-        return _state_res("your_turn", st, f"{skip}{opened}{_last_move(st)}{_turn_line(st)}")
+            if st.get("status") == "over":
+                return _state_res("catch_up", st, _over_text(st))
+            return _state_res("catch_up", st, skip or _row_note_line(st))
+        return _state_res("your_turn", st, skip or _row_note_line(st))
     if t == "board_updated":
         if not active:
             return _res("ignored", "", stale=True)
+        msg = _row_note_line(st)
         if turn.get("you"):
-            return _state_res("your_turn", st, f"{_last_move(st)}{_turn_line(st)}")
-        return _state_res("board_updated", st, f"{_last_move(st)}{_turn_line(st)}")
+            return _state_res("your_turn", st, msg)
+        return _state_res("board_updated", st, msg)
     if t == "one_minute_left":
         if not (active and turn.get("you") and turn.get("nudged")):
             return _res("ignored", "", stale=True)
         return _res("one_minute_left", f"1 min left, {st['you']}. Call now or the turn passes.")
     if t == "turn_skipped":
         nxt = f" {turn['player']}'s turn now." if active and turn else ""
-        return _res("turn_skipped", f"Time's up — your turn was skipped.{nxt}")
+        return _res("turn_skipped", f"Time's up. Your turn was skipped.{nxt}")
     if t == "game_over":
         if st["status"] != "over":
             return _res("ignored", "", stale=True)
-        return _state_res("game_over", st, _over_text(st))
+        note_line = _row_note_line(st)
+        if not note_line:
+            last = st.get("last") or {}
+            lnote = (last.get("note") or "").strip()
+            lw = last.get("winner") or ""
+            if last.get("status") == "won" and lnote and lw and lw != st.get("you"):
+                note_line = f"{lw}: {lnote}"
+        over_msg = f"{note_line}\n{_over_text(st)}" if note_line else _over_text(st)
+        return _state_res("game_over", st, over_msg)
     if t == "vote_cancel":
         votes = st.get("votes") or {}
         voters = list(votes.get("voters") or [])
@@ -2021,8 +2061,11 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
         if not active:
             return _res("ignored", "", stale=True)
         if st.get("rows"):
-            return _state_res("game_started", st, f"{_opening_line(st)}{_last_move(st)}{_turn_line(st)}")
-        return _state_res("game_started", st, f"{st['code']} is on · {st['length']} letters · {int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']} min turns. {_turn_line(st)}")
+            note_line = _row_note_line(st)
+            msg = note_line if note_line else f"{st['code']} · round {st['round']} · {st['length']} letters."
+            return _state_res("game_started", st, msg)
+        mins = int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']
+        return _state_res("game_started", st, f"{st['code']} is on · {st['length']} letters · {mins} min turns.")
     if t == "player_joined":
         host = f" {_start_hint(st)}" if st["status"] != "active" and len(st.get("players") or []) >= 2 else ""
         return _res("player_joined", f"{ev.get('joined', 'A player')} joined {st['code']}. {_lobby_text(st)}{host}")
@@ -2034,6 +2077,6 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
 
 SHARED_RULES = """Shared games
 new shared game (or new shared game 5, 3–10 letters) opens a room. Invite with invite @handle, or they type join CODE (2–8 players). Invited? Type join (or invites).
-Once a friend has joined, the host plays a word to start the round (it counts as their first guess). Or the host types start (or start 5). Turns are 5 minutes each; type fast in the lobby, or start 5 fast, for 2-minute turns. Then a 1-min warning, then the turn passes. On your turn you get one guess, then the turn passes: any word up to the board's length is a clue A–B; a full-length word is your call. A word that isn't in my list, is too long, or was already tried is rejected and doesn't use your turn. First right call wins 1 point.
+Once a friend has joined, the host plays a word to start the round (it counts as their first guess). Or the host types start (or start 5). Turns are 1 minute each. On your turn you get one guess, then the turn passes: any word up to the board's length is a clue A–B; a full-length word is your call. Add a short note after your guess (like PLANT beat that) to send table talk with the board. A word that isn't in my list, is too long, or was already tried is rejected and doesn't use your turn. First right call wins 1 point.
 vote cancel (or cancel): in the lobby the host closes the room; anyone else leaves. Mid-round, more than half of the players ends the round (one player closes the room). Then the host plays a word, or types start, for the next round.
 Also: board, scores, leave, guide, help."""

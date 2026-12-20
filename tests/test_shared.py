@@ -88,7 +88,8 @@ def test_solo_start_and_leave_are_still_words(fake):
     r = say("start")
     assert r["status"] == "won" and r["word"] == "START"
     cli.run("new", "main", "Ana", secret="PLANT")
-    r = say("leave")
+    assert say("leave")["status"] == "disambiguate"
+    r = say("guess leave")
     assert r["status"] in ("probed", "wrong_call")
     assert fake.calls == []  # never touched the server
 
@@ -137,7 +138,8 @@ def test_solo_state_untouched_while_in_room(fake):
     r = say("new game")
     assert r["status"] == "in_room"
     fake.replies["leave"] = (200, {"ok": True, "status": "left"})
-    assert say("leave")["status"] == "left"
+    assert say("leave")["status"] == "disambiguate"
+    assert say("leave room")["status"] == "left"
     assert shared.current_room("main") is None
     r = cli.run("board", "main", None)
     assert r["status"] == "board"  # the solo game is still there
@@ -198,10 +200,7 @@ def test_host_word_starts_round_and_counts_as_guess(fake):
                                    "word": "CRANE", "a": 1, "b": 0, "next": "Ben", "state": st})
     r = say("crane")
     assert r["status"] == "wrong_call"
-    assert r["message"] == (
-        "Everyone's in · K7P3 · round 1 · 5 letters. "
-        "Ana played CRANE: 1–0. Not it. Ben's turn (5:00)."
-    )
+    assert r["message"] == ""
     assert r["images"]
     assert any(c[0] == "/rooms/K7P3/guess" and c[1].get("word") == "crane" for c in fake.calls)
 
@@ -218,9 +217,8 @@ def test_host_word_between_rounds_starts_next(fake):
                                    "word": "CAT", "a": 0, "b": 0, "next": "Ben", "state": st})
     r = say("cat")
     assert r["status"] == "probed"
-    assert r["message"] == "K7P3 · round 2 · 5 letters. Ana · CAT 0–0. Ben's turn now."
+    assert r["message"] == ""
     assert r["images"]
-    assert "Everyone's in" not in r["message"]
 
 
 def test_opening_clue_on_an_older_server_still_says_still_your_turn(fake):
@@ -233,7 +231,7 @@ def test_opening_clue_on_an_older_server_still_says_still_your_turn(fake):
     fake.replies["guess"] = (200, {"ok": True, "status": "probed", "opened": True,
                                    "word": "CAT", "a": 0, "b": 0, "state": st})
     r = say("cat")
-    assert r["message"] == "K7P3 · round 2 · 5 letters. Ana · CAT 0–0. Still your turn (5:00)."
+    assert r["message"] == "" and r["images"]
 
 
 def test_a_clue_word_passes_the_turn(fake):
@@ -243,7 +241,7 @@ def test_a_clue_word_passes_the_turn(fake):
                                    "a": 3, "b": 0, "next": "Ben", "state": st})
     r = say("ant")
     assert r["status"] == "probed"
-    assert r["message"] == "Ana · ANT 3–0. Ben's turn now."
+    assert r["message"] == "" and r["images"]
     assert "Still your turn" not in r["message"]
 
 
@@ -254,20 +252,21 @@ def test_a_wrong_call_still_reads_the_same(fake):
                                    "a": 1, "b": 0, "next": "Ben", "state": st})
     r = say("apple")
     assert r["status"] == "wrong_call"
-    assert r["message"] == "Ana calls APPLE: 1–0. Not it. Ben's turn now."
+    assert r["message"] == "" and r["images"]
 
 
 def test_a_wrong_call_from_an_older_server_without_kind_is_still_a_call(fake):
     join_room(fake)
     st = state(turn={**state()["turn"], "player": "Ben", "you": False})
     fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "word": "APPLE", "a": 1, "b": 0, "next": "Ben", "state": st})
-    assert say("apple")["message"] == "Ana calls APPLE: 1–0. Not it. Ben's turn now."
+    r = say("apple")
+    assert r["status"] == "wrong_call" and r["message"] == "" and r["images"]
 
 
 def test_your_turn_text_says_one_guess_per_turn(fake):
     st = state()
-    assert shared._turn_line(st).endswith(
-        "One guess per turn: any word up to 5 letters gets a clue; a 5-letter word is your call.")
+    assert shared._turn_line(st).startswith("Your turn, Ana (")
+    assert "One guess per turn" not in shared._turn_line(st)
     assert "Any word ≤" not in shared._turn_line(st)
     assert "one guess" in game.HELP_TEXT.lower() and "one guess" in shared.SHARED_RULES.lower()
     assert "Still your turn" not in game.HELP_TEXT + shared.SHARED_RULES
@@ -288,7 +287,7 @@ def test_fast_in_lobby_sets_pace_without_starting(fake):
     fake.replies["pace"] = (200, {"ok": True, "status": "pace_set", "pace": "fast", "state": lobby})
     r = say("fast")
     assert r["status"] == "pace_set"
-    assert r["message"] == "Fast turns are on: 2 min per turn, with the 1-min warning 1 minute before the end. " + shared.HOST_START
+    assert r["message"] == "Turns are 1 minute for every game now. " + shared.HOST_START
     path, body = fake.calls[-1]
     assert path == "/rooms/K7P3/pace" and body["pace"] == "fast"
     assert not any(p.endswith("/start") or p.endswith("/guess") for p, _ in fake.calls)
@@ -387,8 +386,8 @@ def test_event_your_turn_reads_fresh_state(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state",
                                    "state": state(rows=[{"player": "Ben", "word": "APPLE", "a": 1, "b": 0, "kind": "call", "color": "#14AAA4"}])})
     r = shared.event("main", ev("your_turn"))
-    assert r["status"] == "your_turn" and "Your turn, Ana" in r["message"] and r["renders"]
-    assert "Ben calls APPLE: 1–0. Not it." in r["message"]
+    assert r["status"] == "your_turn" and r["message"] == "" and r["renders"]
+    assert r["renders"][0]["your_turn"] is True
     assert fake.calls[-1][0] == "/rooms/K7P3/state"
     assert shared.event("main", ev("your_turn"))["status"] == "ignored"  # same id again
 
@@ -400,9 +399,7 @@ def test_event_stale_or_foreign_is_ignored(fake):
                   rows=[{"player": "Ana", "word": "APPLE", "a": 1, "b": 0, "kind": "call", "color": "#FF573E"}])
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
     late = shared.event("main", ev("your_turn"))
-    assert late["status"] == "catch_up" and late["renders"]
-    assert "Ana calls APPLE: 1–0. Not it." in late["message"]
-    assert "Ben's turn" in late["message"]
+    assert late["status"] == "catch_up" and late["renders"] and late["message"] == ""
     other = json.dumps({"nota_event": {"v": 1, "id": "Z-1", "type": "your_turn", "room": "ZZZZ"}})
     assert shared.event("main", other)["status"] == "ignored"
     assert shared.event("main", "not json")["status"] == "ignored"
@@ -439,7 +436,8 @@ def test_shared_board_renders_players_strip(fake):
     join_room(fake)
     st = state(rows=[{"player": "Ana", "word": "ANT", "a": 3, "b": 0, "kind": "probe", "color": "#FF573E"}])
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st})
-    r = say("board")
+    assert say("board")["status"] == "disambiguate"
+    r = say("show board")
     assert r["status"] == "board" and len(r["images"]) == 1 and os.path.exists(r["images"][0])
     assert "K7P3 · round 1 · 5 letters" in r["message"] and "Your turn, Ana" in r["message"]
 
@@ -483,6 +481,7 @@ def test_start_n_is_sent_and_out_of_range_is_rejected(fake):
     path, body = fake.calls[-1]
     assert path == "/rooms/K7P3/start" and body["length"] == 5
 
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, length=None)})
     fake.replies["start"] = (200, {"ok": True, "status": "started",
                                    "state": state(status="active", length=6, round=2)})
     r = say("start")
@@ -512,9 +511,9 @@ def test_parse_invite_commands():
     assert cli.invite_handles("@ben, @cy and @dee") == ["@ben", "@cy", "@dee"]
     assert cli.parse("invite you all") is None  # chatter without @ stays quiet
     assert cli.parse("join") == ("join_invite", None)
-    assert cli.parse("join game") == ("join_invite", None)
+    assert cli.parse("join game") == ("join_invite_direct", None)
     assert cli.parse("join K7P3") == ("shared_join", "K7P3")
-    assert cli.parse("invites") == ("invites", None)
+    assert cli.parse("invites") == ("invites_bare", None)
 
 
 def claim_ok(body):
@@ -662,12 +661,12 @@ def test_invites_lists_pending(fake):
 
 def test_guide_in_a_shared_room_still_sends_the_pdf(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, length=None)})
     r = say("guide")
     assert r["status"] == "guide"
     assert r["message"] == "Here's the how-to-play guide."
     assert r["files"] and r["files"][0].endswith("Nota-How-to-Play.pdf")
     assert not r["images"]
-    # did not call the server for this
     assert not any("/guide" in c[0] for c in fake.calls)
     assert "guide" in say("rules")["message"] and "help" in say("rules")["message"]
 
@@ -717,17 +716,18 @@ def test_setup_status_records_asked_and_skipped(fake):
 
 
 def test_parse_cancel_is_a_shared_command_but_a_solo_word():
-    assert cli.parse("cancel") == ("cancel", None)
-    assert cli.parse("Cancel!") == ("cancel", None)
+    assert cli.parse("cancel") == ("cancel_bare", None)
+    assert cli.parse("Cancel!") == ("cancel_bare", None)
     assert cli.parse("vote cancel") == ("vote", None)
-    # outside a room, cancel is the word CANCEL (solo play unchanged)
     cli.run("new", "main", "Ana", secret="CANCEL")
-    r = say("cancel")
+    assert say("cancel")["status"] == "disambiguate"
+    r = say("guess cancel")
     assert r["status"] == "won" and r["word"] == "CANCEL"
 
 
 def test_vote_cancel_closes_a_lobby_or_over_room_for_the_host(fake):
     join_room(fake)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, length=None)})
     fake.replies["vote"] = (200, {"ok": True, "status": "room_closed", "code": "K7P3", "closed_by": "Ana"})
     for text in ("vote cancel", "Vote cancel", "cancel"):
         # re-join after each close
@@ -1190,6 +1190,7 @@ def test_room_name_is_the_handle_when_one_is_claimed(fake):
 def test_a_handle_claimed_after_joining_renames_the_player_once(fake):
     fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
                                     "state": state(status="lobby", turn=None, length=None, you="host")})
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, length=None, you="host")})
     say("new shared game", player="host")
     say("board")
     assert not any(p.endswith("/rename") for p, _ in fake.calls)  # no handle yet: nothing to rename
@@ -1215,6 +1216,7 @@ def test_a_failed_rename_is_retried_at_most_every_ten_minutes(fake, monkeypatch)
     say("new shared game", player="host")
     fake.replies["claim"] = claim_ok
     shared.set_handle("@Ben")
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, length=None, you="host")})
     fake.replies["rename"] = (404, {"ok": False, "status": "not_found", "message": "Not found."})  # an older server
     say("board")
     say("board")
@@ -1310,7 +1312,8 @@ def test_a_voter_can_always_leave_after_voting(fake):
                                   "players": 2, "already": False, "state": state()})
     say("vote cancel")
     fake.replies["leave"] = (200, {"ok": True, "status": "left", "room_closed": False})
-    r = say("leave")
+    assert say("leave")["status"] == "disambiguate"
+    r = say("leave room")
     assert r["status"] == "left" and shared.current_room("main") is None
     assert fake.calls[-1][0] == "/rooms/K7P3/leave"
 
@@ -1752,8 +1755,7 @@ def test_a_late_turn_alert_says_the_board_has_moved_on(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
     late = shared.event("main", ev("your_turn"))
     assert late["status"] == "catch_up"
-    assert late["message"].startswith("The board has moved on. ")
-    assert "GAME" in late["message"]
+    assert late["message"] == "" and late["renders"]
 
 
 def test_shared_scores_show_points_equal_to_wins_even_from_an_older_server(fake):
@@ -1868,16 +1870,16 @@ def test_board_updated_event_sends_board_with_last_move_and_next_turn(fake):
     r = shared.event("main", json.dumps(ev))
     assert r["status"] == "board_updated"
     assert len(r["renders"]) == 1
-    assert "@ana · OPEN 2–1." in r["message"]
-    assert "@ben's turn" in r["message"]
-    assert "Your turn" not in r["message"]
+    assert r["message"] == ""
+    assert r["renders"][0]["your_turn"] is False
 
-    # If the round already moved on to this player's own turn, report your_turn
+    # If the round already moved on to this player's own turn, report your_turn with YOUR TURN board badge
     st_me = {**st, "turn": {**st["turn"], "player": "@cy", "you": True}}
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st_me})
     ev2 = {"nota_event": {"v": 1, "id": "K7P3-bu-2", "type": "board_updated", "room": "K7P3"}}
     r2 = shared.event("main", json.dumps(ev2))
-    assert r2["status"] == "your_turn" and "Your turn, @cy" in r2["message"]
+    assert r2["status"] == "your_turn" and r2["message"] == ""
+    assert r2["renders"][0]["your_turn"] is True
 
     # If the round already ended, ignore as stale
     st_over = {**st, "status": "over", "turn": None}
@@ -1941,7 +1943,7 @@ def test_parse_leave_and_switch_commands():
     assert cli.parse("Leave and join room xmyk!") == ("leave_and_join", "xmyk")
     assert cli.parse("leave and open room") == ("leave_and_open", None)
     assert cli.parse("leave and open room 6") == ("leave_and_open", "6")
-    assert cli.parse("leave") == ("leave", None)
+    assert cli.parse("leave") == ("leave_bare", None)
 
 
 def test_invite_while_in_another_room_offers_leave_and_join(fake):
@@ -1989,6 +1991,7 @@ def _non_host_start(fake, length=None):
 
 
 def test_non_host_start_offers_leave_and_open_own_room(fake):
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": state(status="lobby", turn=None, host="@ben", you="Ana")})
     r = _non_host_start(fake)
     assert r["status"] == "rejected"
     assert r["message"] == "Only the host (@ben) can start. Type leave, then new shared game, to host your own."
