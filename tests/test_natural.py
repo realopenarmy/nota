@@ -77,10 +77,15 @@ def sent_invites(*handles, status="sent"):
 
 # ---------- parsing ----------
 
-@pytest.mark.parametrize("text", ["quit room", "Quit room!", "exit room", "close room", "cancel invite",
-                                  "quit the room", "exit this room", "close game", "cancel my invite"])
+@pytest.mark.parametrize("text", ["close room", "cancel invite", "close game", "cancel my invite"])
 def test_leave_phrases_parse_as_leave_phrase(text):
     assert cli.parse(text) == ("leave_phrase", None)
+
+
+@pytest.mark.parametrize("text", ["quit room", "Quit room!", "exit room", "quit the room", "exit this room"])
+def test_room_exit_phrases_parse_as_leave_room(text):
+    # batch-2026-12-20.2: room-exit phrases are told apart so solo play can say "You're not in a room."
+    assert cli.parse(text) == ("leave_room", None)
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -147,9 +152,13 @@ def test_leave_phrases_leave_the_room(fake):
 
 def test_leave_phrases_outside_a_room_are_quiet_and_never_guesses(fake):
     cli.run("new", "main", "Ana", secret="PLANET")
-    for text in ("quit room", "exit room", "close room", "cancel invite"):
+    for text in ("close room", "cancel invite"):
         r = say(text)
         assert r["status"] == "ignored" and r["message"] == "", text
+    for text in ("quit room", "exit room"):
+        # batch-2026-12-20.2: room-exit phrases outside a room say so instead of staying quiet
+        r = say(text)
+        assert r["status"] == "not_in_room" and r["message"] == "You're not in a room. Type new game or new shared game.", text
     assert cli.run("board", "main", None)["message"].startswith("6 letters, 0 guesses so far")
     assert fake.calls == []
 

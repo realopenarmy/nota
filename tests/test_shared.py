@@ -79,7 +79,7 @@ def test_parse_shared_commands():
     assert shared.parse_start_spec("fast") == (None, "fast")
     assert shared.parse_start_spec("5") == ("5", None)
     assert shared.parse_start_spec(None) == (None, None)
-    assert cli.parse("leave game") == ("leave", None)
+    assert cli.parse("leave game") == ("leave_game", None)  # same as leave inside a room
     assert cli.parse("shared")[0] == "bare"  # a lone word stays a word
 
 
@@ -1774,7 +1774,7 @@ def test_rules_and_help_say_one_point_per_win(fake):
 
 def test_invite_a_friend_button_asks_who(fake):
     assert cli.parse("invite a friend") == ("invite_friend", None)
-    assert cli.parse("invite") == ("bare", "invite")  # bare invite stays a word
+    assert cli.parse("invite") == ("invite_bare", "invite")  # batch-2026-12-20.2: bare invite explains how to invite
     r = say("invite a friend")
     assert r["message"] == "No room yet." and r["buttons"] == [{"label": "Open a room", "value": "new shared game"}]
     join_room(fake)

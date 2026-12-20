@@ -2,6 +2,16 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## Unreleased
+
+Clearer solo replies for `start game`, `leave` and `invite`, and a one-time note in chat when a new Nota version is out.
+
+- **`start game` in solo play.** Outside a shared room, `start game` no longer fails with "Nota hit a snag". It starts a solo game, just like `new game`, and `start game 6` or `start 6` start a solo game of that length. If a solo game is already going, Nota replies "A game is going (...). Keep guessing, or type vote cancel." Inside a shared room, `start`, `start game` and `start 6` work as before.
+- **Leave words in solo play.** Outside a shared room, during a solo game, bare `leave` asks "Did you mean to guess LEAVE, or end this solo game?" with **Guess LEAVE** and **End game**. `leave game`, `quit game` and `exit game` ask "End this solo round and reveal the word?" with **End game** and **Keep playing**, instead of guessing LEAVE or staying quiet. **End game** (`vote cancel`) now works for the player who started a solo game even before their first guess. **Keep playing** replies "OK, keep playing. Type a word to guess." With no game running, bare `leave` replies "You're not in a room. Type new game or new shared game." and the game-exit phrases reply "No game is running. Type new game or new shared game." `leave room`, `quit room` and `exit room` reply "You're not in a room. Type new game or new shared game." Inside a shared room, all leave words work as before.
+- **Bare `invite`.** A lone `invite` no longer turns into a guess. With no game running, or on a board shorter than 6 letters, Nota replies "To invite someone, type invite @handle. To check invites waiting for you, type invites." On a 6+ letter board (solo or shared) it asks "Did you mean to guess INVITE, or invite someone?" with **Guess INVITE** and **How to invite**. `invite @handle`, `invite a friend` and `invites` are unchanged.
+- **Update note in chat.** When the player starts, joins or opens a game, or a round ends, Nota may add one line: "Update available (2026-12-20.2). Type update Nota to get it." It never checks in the background and never messages anyone who isn't playing. It checks the latest VERSION on GitHub at most once every 6 hours (2-second timeout, silent when offline) and mentions each new version once per chat. Mid-round guesses and status checks never trigger it.
+- **Tests and docs.** New `tests/test_batch_2026_12_20_2.py`; guide, playbook, README and `Nota-How-to-Play.pdf` updated. Server unchanged.
+
 ## 2026-12-20.1 (Dec 20, 2026)
 
 Cleaner catch-ups, quiet late alerts, a safer `close`, and a one-line banter hint for new players.

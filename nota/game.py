@@ -186,7 +186,7 @@ def vote(state: dict, player: str, now: float, rng: random.Random | None = None,
     g = active_game(state)
     if not g:
         return no_game()
-    if player not in participants(g):
+    if player not in participants(g) and g.get("started_by") != player:
         return {"status": "rejected",
                 "message": "Only players in this game can vote. Make a guess first.", "renders": []}
     g["activity"][player] = now

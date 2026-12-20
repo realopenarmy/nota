@@ -15,6 +15,7 @@ from . import rules
 from . import shared
 from .paths import HOME
 from .store import chat_key, locked_chat
+from . import updates
 
 COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
 SAY_PATTERNS = [
@@ -26,6 +27,7 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*invite\s+(@\w{1,15}(?:(?:\s*,\s*|\s+and\s+|\s+)@\w{1,15}){0,4})\s*[.!]*\s*$", re.I), "invite"),
     # the "Invite a friend" button (bare "invite" stays a word: it can be a guess)
     (re.compile(r"^\s*invite\s+a\s+friend\s*[?.!]*\s*$", re.I), "invite_friend"),
+    (re.compile(r"^\s*how\s+to\s+invite\s*[?.!]*\s*$", re.I), "how_invite"),  # the How to invite button
     (re.compile(r"^\s*(?:how\s+(?:do|can)\s+(?:i|we)\s+(?:open|make|create|start)\s+(?:a\s+)?(?:shared\s+)?(?:game\s+)?room"
                 r"|how\s+(?:do|can)\s+(?:i|we)\s+(?:open|make|create)\s+a\s+shared\s+game"
                 r"|how\s+to\s+(?:open|make|create)\s+(?:a\s+)?room)\s*[?.!]*\s*$", re.I), "how_open_room"),
@@ -232,7 +234,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
     only counts when a game is running (see run)."""
     pre = _pre_parse(text)
     if pre:
-        return pre
+        return _tag_leave(text, pre[0]), pre[1]
     m = START_RE.match(text)
     if m:
         extra = _start_spec(m)
@@ -245,7 +247,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
         if m:
             extra = m.group(1) if cmd in ("shared_new", "shared_new_confirm", "shared_join", "new", "invite",
                                           "leave_and_join", "leave_and_open", "family_set", "theme_set") else None
-            return cmd, extra
+            return _tag_leave(text, cmd), extra
     m = PREFIXED.match(text)
     if m:
         note = _clean_note(m.group(2))
@@ -254,6 +256,8 @@ def parse(text: str) -> tuple[str, str | None] | None:
         return "guess", m.group(1)
     m = BARE.match(text)
     if m:
+        if m.group(1).lower() == "invite":
+            return "invite_bare", m.group(1)  # bare "invite": explain how to invite (or ask, on a 6+ letter board)
         return "bare", m.group(1)
     return None
 
@@ -608,6 +612,46 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     return out
 
 
+NOT_IN_ROOM = "You're not in a room. Type new game or new shared game."
+INVITE_HINT = "To invite someone, type invite @handle. To check invites waiting for you, type invites."
+
+
+def _prompt(q: str, l1: str, v1: str, l2: str, v2: str) -> dict:
+    return {"status": "disambiguate", "message": q, "question": q, "renders": [],
+            "buttons": [{"label": l1, "value": v1}, {"label": l2, "value": v2}]}
+
+
+def _solo_leave(cmd: str, chat: str) -> dict:
+    """Leave words outside a shared room. Inside a room they never reach here."""
+    active = _solo_active(chat)
+    if cmd == "leave_bare":
+        if active:
+            return _prompt("Did you mean to guess LEAVE, or end this solo game?",
+                           "Guess LEAVE", "guess leave", "End game", "vote cancel")
+        return {"status": "not_in_room", "message": NOT_IN_ROOM, "renders": []}
+    if cmd == "leave_game":
+        if active:
+            return _prompt("End this solo round and reveal the word?",
+                           "End game", "vote cancel", "Keep playing", "keep playing")
+        return {"status": "no_game", "message": "No game is running. Type new game or new shared game.", "renders": []}
+    return {"status": "not_in_room", "message": NOT_IN_ROOM, "renders": []}
+
+
+def _invite_hint() -> dict:
+    return {"status": "invite_help", "message": INVITE_HINT, "renders": []}
+
+
+def _bare_invite(chat: str) -> dict:
+    """Bare "invite": on a 6+ letter board it could be a guess, so ask; otherwise say how to invite."""
+    length, err = _active_round_length(chat, bubble_gone=True)
+    if err is not None:
+        return err
+    if length is not None and length >= len("invite"):
+        return _prompt("Did you mean to guess INVITE, or invite someone?",
+                       "Guess INVITE", "guess invite", "How to invite", "how to invite")
+    return _invite_hint()
+
+
 def _close_bare_prompt(players: int) -> dict:
     """Bare "close" during an active shared round: guess the word CLOSE, or leave (close, if alone) the room."""
     if players <= 1:
@@ -632,6 +676,16 @@ def _disambiguate(cmd: str) -> dict:
 def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: float | None = None,
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
     in_room = shared.current_room(chat) is not None
+    if in_room and cmd in ("leave_game", "leave_room"):
+        cmd = "leave"  # inside a shared room every leave phrase leaves the room, as before
+    if not in_room and cmd in ("leave_bare", "leave_game", "leave_room"):
+        return finish(_solo_leave(cmd, chat), chat, cmd)
+    if cmd == "invite_bare":
+        return finish(_bare_invite(chat), chat, cmd)
+    if cmd == "how_invite":
+        return finish(_invite_hint(), chat, cmd)
+    if not in_room and (cmd == "start_direct" or (cmd == "start" and (word or "").isdigit())):
+        cmd = "new"  # outside a room, "start game [N]" / "start N" starts a solo game, like "new game [N]"
     if cmd == "close_bare" and word is None:
         if not in_room:
             cmd, word = "bare", "close"  # outside a room it is an ordinary word (a solo guess, or ignored)
@@ -762,6 +816,9 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)
         return finish(shared.how_open_room(), chat, cmd)
     if cmd == "keep" and not in_room:
+        if _solo_active(chat):  # the Keep playing button on "End this solo round and reveal the word?"
+            return finish({"status": "keep_playing", "message": "OK, keep playing. Type a word to guess.",
+                           "renders": []}, chat, cmd)
         return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # nothing to keep outside a room
     if cmd in SHARED_ONLY and not in_room:
         cmd, word = "bare", COMMAND_WORDS[cmd]  # plain word in solo play, exactly as before
@@ -841,16 +898,37 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
     return finish(_solo_buttons(res, chat), chat, cmd)
 
 
+# outside a shared room: explicit ways to quit the solo game, or to leave a room
+LEAVE_GAME_RE = re.compile(r"^\s*(?:leave|quit|exit)\s+(?:the\s+|this\s+)?game\s*[.!]*\s*$", re.I)
+LEAVE_ROOM_RE = re.compile(r"^\s*(?:leave|quit|exit)\s+(?:the\s+|this\s+)?room\s*[.!]*\s*$", re.I)
+
+
+def _tag_leave(text: str, cmd: str) -> str:
+    """'leave game' and 'leave room' both parse as "leave"; tell them apart outside a room."""
+    if cmd in ("leave", "leave_phrase"):
+        if LEAVE_GAME_RE.match(text):
+            return "leave_game"
+        if LEAVE_ROOM_RE.match(text):
+            return "leave_room"
+    return cmd
+
+
 def say(text: str, chat: str, player: str | None, now: float | None = None, msg_id: str | None = None) -> dict:
     """Route one chat message through Nota (commands, guesses, or active-round guess + note)."""
     parsed = parse(text)
     if parsed:
         cmd, word = parsed
-        return run(cmd, chat, player, word, now, msg_id)
-    gn = parse_guess_note(text)
-    if gn:
-        return run("guess_note", chat, player, f"{gn[0]} {gn[1]}", now, msg_id)
-    return finish({"status": "ignored", "message": "", "renders": []}, chat, "say")
+        out = run(cmd, chat, player, word, now, msg_id)
+    else:
+        gn = parse_guess_note(text)
+        if gn:
+            cmd = "guess_note"
+            out = run("guess_note", chat, player, f"{gn[0]} {gn[1]}", now, msg_id)
+        else:
+            cmd = "say"
+            out = finish({"status": "ignored", "message": "", "renders": []}, chat, "say")
+    # update notice: only on this player's own chat message, and only when a game starts, is joined, or ends
+    return updates.maybe_notify(chat, cmd, out, now)
 
 
 def main(argv=None) -> int:

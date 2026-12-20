@@ -136,7 +136,7 @@ The first player to call the word wins **1 point**, whatever the length of the w
 
 ## Cancelling
 
-Stuck? Type `vote cancel`. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word, no winner, and waits: it says "Type new game to play again." and does not start a new game on its own.
+Stuck? Type `vote cancel`. In a solo game, the player who started it can end it this way even before the first guess. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word, no winner, and waits: it says "Type new game to play again." and does not start a new game on its own.
 
 ## Play with friends (shared game)
 
@@ -156,6 +156,8 @@ Under it is an **Invite a friend** button. Tap it and Nota asks "Who should I in
 Same, and the room's words will be 5 letters (any length from 3 to 10). The reply says how many letters: "Room K7P3 is open. 5 letters. Once a friend joins, type start or just play your first word. Type family for a family-friendly game."
 
 `invite @handle`
+
+If you type just `invite`, Nota tells you how: "To invite someone, type invite @handle. To check invites waiting for you, type invites." During a round with 6 or more letters, it first asks "Did you mean to guess INVITE, or invite someone?" with **Guess INVITE** and **How to invite** buttons.
 
 Invite a friend by their X handle, with no code to pass around. Anyone in the room can invite, before the first round or between rounds; list up to 5 handles at once (`invite @handle @handle`). If you type your own handle, Nota says "That's your own handle. Invite a friend with invite @handle." Their Nota tells them right away. If a friend hasn't turned on invites, Nota says so and gives you the code to send instead; if they have Nota, they can tell it their X handle to turn invites on.
 
@@ -219,6 +221,8 @@ Leave the room and go back to solo games. Your solo game and scores are kept.
 You: `leave`  
 Nota: You left K7P3. Type new game or new shared game.
 
+Playing solo? During a solo game, `leave` asks "Did you mean to guess LEAVE, or end this solo game?" with **Guess LEAVE** and **End game** buttons, and `leave game` (or `quit game`, `exit game`) asks "End this solo round and reveal the word?" with **End game** and **Keep playing** buttons. **End game** ends the round and shows the word. If you're not in a room, `leave room` (or `quit room`, `exit room`) says "You're not in a room. Type new game or new shared game."
+
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
 - **Your turn.** One guess per turn, then the turn passes to the next player, whether it was a clue or a call. A word of the full length is your call: right wins. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
 - **Not your turn?** Your words aren't counted; Nota tells you whose turn it is, and shows you the latest board so you can catch up.
@@ -236,7 +240,7 @@ Nota: You left K7P3. Type new game or new shared game.
 - **Two Notas on one computer.** They share one alert link. A second Nota asks "Turn alerts are going to another Nota on this computer. Move them here?" with Yes or Keep as is; if you keep it, it asks again at most once a day.
 - **Plain words work too.** `quit room`, `exit room`, `close room` and `cancel invite` all mean `leave`. `new multiplayer game` (or `start multiplayer game`) means `new shared game`. `start new game` asks "Solo, or with a friend?" with **Play solo** and **Play with a friend** buttons. "Start a shared game and invite @ben", "new game with @ben" or "play with @ben" opens a room and invites @ben in one step. In the lobby or between rounds, typing `quit` or `exit` asks "Did you mean leave?" with **Leave** and **Stay** buttons, instead of being played as a word; during a round, `quit` is a guess like any word.
 - **Rematch.** After a solo win or cancel, a **Rematch** button starts a new game with the same length (or type `rematch`). After a shared round, the host gets **Rematch** (next round, same length) and **New length** (then type `start 5` for a new length).
-- **Playing solo.** `play solo`, `solo`, `solo game`, `new solo game` and `start new game solo` start a solo game (add a length, like `new solo game 5`). In a shared room, Nota doesn't leave on its own: it asks "You're still in K7P3. Leave K7P3 to play solo?" with **Leave K7P3 & play solo** and **Stay in K7P3** buttons. During a 4-letter round, bare `solo` is a guess like any word.
+- **Playing solo.** Outside a room, `start game` starts a solo game, just like `new game` (add a length, like `start game 6`). `play solo`, `solo`, `solo game`, `new solo game` and `start new game solo` start a solo game (add a length, like `new solo game 5`). In a shared room, Nota doesn't leave on its own: it asks "You're still in K7P3. Leave K7P3 to play solo?" with **Leave K7P3 & play solo** and **Stay in K7P3** buttons. During a 4-letter round, bare `solo` is a guess like any word.
 - **Typing `new game` in a room** just points you to `leave`; your solo game and scores are kept and come back after `leave`.
 - Rooms close after 24 hours with no moves; the room code stops working then. The server only keeps display names, the board and the room's scores.
 
