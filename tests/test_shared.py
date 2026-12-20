@@ -96,7 +96,7 @@ def test_solo_start_and_leave_are_still_words(fake):
 
 def test_new_room_message_explains_how_to_start(fake):
     r = join_room(fake)
-    off = "" if shared.load_webhook() else " Turn alerts are off — type board to check."
+    off = "" if shared.load_webhook() else " Turn alerts are off, type board to check."
     assert r["message"].split("\n")[0] == ("Room K7P3 is open. Once a friend joins, type start (or start 5) "
                                           "or just play your first word." + off
                                           + " Type family for a family-friendly game.")
@@ -108,7 +108,7 @@ def test_new_room_with_a_length_message_explains_how_to_start(fake):
     fake.replies["create"] = (201, {"ok": True, "status": "created", "code": "K7P3", "token": "t" * 48,
                                     "state": state(status="lobby", turn=None, length=5)})
     r = say("new shared game 5")
-    off = "" if shared.load_webhook() else " Turn alerts are off — type board to check."
+    off = "" if shared.load_webhook() else " Turn alerts are off, type board to check."
     assert r["status"] == "shared_created"
     assert r["message"].split("\n")[0] == ("Room K7P3 is open. 5 letters. Once a friend joins, type start "
                                           "or just play your first word." + off
@@ -200,7 +200,7 @@ def test_host_word_starts_round_and_counts_as_guess(fake):
                                    "word": "CRANE", "a": 1, "b": 0, "next": "Ben", "state": st})
     r = say("crane")
     assert r["status"] == "wrong_call"
-    assert r["message"] == ""
+    assert r["message"] == shared.BANTER_HINT  # round 1 only: how table talk works
     assert r["images"]
     assert any(c[0] == "/rooms/K7P3/guess" and c[1].get("word") == "crane" for c in fake.calls)
 
@@ -303,8 +303,7 @@ def test_missed_turn_shows_up_when_they_type_anything(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": moved})
     r = say("lol")
     assert r["status"] == "catch_up" and r["images"]
-    assert "host calls APPLE: 1–0. Not it." in r["message"]
-    assert "Your turn, Ben" in r["message"]
+    assert r["message"] == ""  # board-first: no "calls WORD ... Not it" line, no turn line
     r = say("lol")
     assert r["status"] == "ignored" and not r.get("images")
 
@@ -317,7 +316,7 @@ def test_unparsed_chat_catches_up_a_missed_board(fake, capsys):
     assert cli.main(["say", "--chat", "main", "--player", "Ben", "hey, did it start?"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "catch_up" and out["images"]
-    assert "host calls APPLE: 1–0. Not it." in out["message"]
+    assert out["message"] == ""  # board-first catch-up
 
 
 def test_old_membership_without_chat_is_backfilled(fake):
@@ -386,7 +385,7 @@ def test_event_your_turn_reads_fresh_state(fake):
     fake.replies["state"] = (200, {"ok": True, "status": "state",
                                    "state": state(rows=[{"player": "Ben", "word": "APPLE", "a": 1, "b": 0, "kind": "call", "color": "#14AAA4"}])})
     r = shared.event("main", ev("your_turn"))
-    assert r["status"] == "your_turn" and r["message"] == "" and r["renders"]
+    assert r["status"] == "your_turn" and r["message"] == shared.BANTER_HINT and r["renders"]  # first look, round 1
     assert r["renders"][0]["your_turn"] is True
     assert fake.calls[-1][0] == "/rooms/K7P3/state"
     assert shared.event("main", ev("your_turn"))["status"] == "ignored"  # same id again

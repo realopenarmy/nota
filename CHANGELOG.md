@@ -2,6 +2,16 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## Unreleased (batch-2026-12-20)
+
+Cleaner catch-ups, quiet late alerts, a safer `close`, and a one-line banter hint for new players.
+
+- **Board-first catch-up.** When Nota catches a chat up on a missed or late board, the message above the board is now empty, or only `@sender: note` when the latest move has banter. The old "@x calls WORD: 1-1. Not it. Your turn, @y (1:00)." line is gone. Replies like `Not your turn, @you. @other's (0:44).` stay short and no longer have the last move glued on; the latest board picture still comes with them. Game-over and lobby catch-ups are unchanged.
+- **Late and out-of-order alerts stay quiet.** A `your_turn` or `board_updated` wake for a board this chat already saw is ignored (`stale`). A late `your_turn` after your turn passed shows the board without the YOUR TURN badge, and after the round ended it shows the result once. A `turn_skipped` wake after the round ended, or after the turn moved on, is ignored, so the "Time's up" line no longer stacks on top of "Nobody played for two full rounds." Every board Nota shows is remembered as seen.
+- **Bare `close`.** During an active shared round, `close` asks "Did you mean to guess CLOSE, or leave the room?" with **Guess CLOSE** and **Leave room** (or "close the room?" with **Close room** when you are the only one in the room). In the lobby or between rounds it behaves like `cancel`: the host closes the room, anyone else leaves. Outside a room it is a normal word.
+- **Round-1 banter hint.** The opening message of round 1 in a shared room (host `start` or first word, and the first board other players see) adds "Add banter after your guess, like PLANT beat that." It does not repeat on round 2 or later, or on normal turns, and it is left out when the board already comes with banter.
+- **Tests and docs.** New `tests/test_batch_2026_12_20.py`; guide, playbook, README and `Nota-How-to-Play.pdf` updated. Server unchanged.
+
 ## 2026-12-19.2 (Dec 19, 2026)
 
 Board-first turns with a visual YOUR TURN badge, turn-attached table talk, 1-minute turns, full command-vs-guess protection, and a Not now option between rounds.
@@ -32,7 +42,7 @@ Boards are smaller and easier to read on a phone, with an optional dark mode, pl
 Switching rooms now takes one tap, the host can turn on an optional family-friendly mode, and turns are shorter with 4 or more players, with no extra minute.
 
 - **One-tap room switching.** An invite to another room while you're in one now has a **Leave OLD and join NEW** button (and **Stay in OLD**); one tap leaves the current room and joins the new one, or type `leave and join NEW`. If you're not the host and type `start`, Nota says "Only the host (@x) can start. Type leave, then new shared game, to host your own." with a **Leave and open my own room** button, which leaves and opens your own room in one tap.
-- **Family-friendly mode (optional, off by default).** Opening a room ends with "Type family for a family-friendly game." The host turns it on with `family` or `family on`, and off with `family off`. Bare `family` only switches it in the lobby or between rounds; during a round it is a guess. Only the host can change it. When it's on, crude words (profanity, slurs and sexual words, listed in `data/family_blocklist.txt`) are turned down with "Keep it family-friendly—try another word." and don't use the turn.
+- **Family-friendly mode (optional, off by default).** Opening a room ends with "Type family for a family-friendly game." The host turns it on with `family` or `family on`, and off with `family off`. Bare `family` only switches it in the lobby or between rounds; during a round it is a guess. Only the host can change it. When it's on, crude words (profanity, slurs and sexual words, listed in `data/family_blocklist.txt`) are turned down with "Keep it family-friendly, try another word." and don't use the turn.
 - **Turn timers.** A turn's length is now its total time: the 1-minute warning comes inside it, and there is no extra minute. Normal pace: 5 minutes with 2 or 3 players (warning at 4:00), 3 minutes with 4 or more players (warning at 2:00). `fast`: 2 minutes (warning at 1:00).
 - **Client and server.** Client and server version `2026-12-18.5`. Guide, README, playbook, and `Nota-How-to-Play.pdf` updated.
 
@@ -193,7 +203,7 @@ The host can start a shared game with faster 2-minute turns.
 Player messages are shorter, and you can type help any time for tips and commands.
 
 - **Shorter copy.** Turn prompts, turn alerts, lobby, start, join, invite, guess, end-of-round, cancel, and error messages are one or two short lines. They keep what you need to act and drop details the board already shows.
-- **Help.** Type `help`, `?`, or `commands` any time, including mid-game — it never uses a turn or changes the room. You get quick tips and a compact command list. New games mention `help` once so it's easy to find.
+- **Help.** Type `help`, `?`, or `commands` any time, including mid-game. It never uses a turn or changes the room. You get quick tips and a compact command list. New games mention `help` once so it's easy to find.
 - **Setup.** The invite handle prompt and the first-conversation hello in SETUP.md are shorter too.
 
 ## 2026-12-03.12
@@ -217,7 +227,7 @@ Turn alerts now have time to post the board in the friend's chat, and a missed w
 
 - **Wakes.** The server waits up to 20 seconds for the turn-alert webhook (it was 5, which cut off the routine after a brief spinner). "Invite sent" is still a 5-second check.
 - **Routine.** The "Nota turn alerts" prompt tells the run to call WakeParent so the message and board appear in this chat, and to run `nota event` immediately (no reading other files first). After an update, Nota updates that prompt on the existing routine.
-- **Catch-up.** If a wake is missed, the next message in the room — including chatter, or a word played off-turn — shows the current board and the last move.
+- **Catch-up.** If a wake is missed, the next message in the room (including chatter, or a word played off-turn) shows the current board and the last move.
 
 ## 2026-12-03.9
 

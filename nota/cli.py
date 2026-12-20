@@ -52,6 +52,7 @@ SAY_PATTERNS = [
     (re.compile(r"^\s*vote\s+cancel\s*[.!]*\s*$", re.I), "vote"),
     (re.compile(r"^\s*vote\s*[.!]*\s*$", re.I), "vote_bare"),
     (re.compile(r"^\s*cancel\s*[.!]*\s*$", re.I), "cancel_bare"),
+    (re.compile(r"^\s*close\s*[.!]*\s*$", re.I), "close_bare"),
     (re.compile(r"^\s*keep\s+playing\s*[.!]*\s*$", re.I), "keep"),
     (re.compile(r"^\s*show\s+(?:the\s+)?board\s*[?.!]*\s*$", re.I), "board"),
     (re.compile(r"^\s*board\s*[?.!]*\s*$", re.I), "board_bare"),
@@ -607,6 +608,16 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
     return out
 
 
+def _close_bare_prompt(players: int) -> dict:
+    """Bare "close" during an active shared round: guess the word CLOSE, or leave (close, if alone) the room."""
+    if players <= 1:
+        q, l2, v2 = "Did you mean to guess CLOSE, or close the room?", "Close room", "close room"
+    else:
+        q, l2, v2 = "Did you mean to guess CLOSE, or leave the room?", "Leave room", "leave room"
+    return {"status": "disambiguate", "message": q, "question": q, "renders": [],
+            "buttons": [{"label": "Guess CLOSE", "value": "guess close"}, {"label": l2, "value": v2}]}
+
+
 def _disambiguate(cmd: str) -> dict:
     _, q, l1, v1, l2, v2 = DISAMBIGUATE_CMDS[cmd]
     return {
@@ -621,6 +632,23 @@ def _disambiguate(cmd: str) -> dict:
 def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: float | None = None,
         msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
     in_room = shared.current_room(chat) is not None
+    if cmd == "close_bare" and word is None:
+        if not in_room:
+            cmd, word = "bare", "close"  # outside a room it is an ordinary word (a solo guess, or ignored)
+        else:
+            try:
+                _, body, alt = shared._act(chat, "state", sync_name=False)
+            except shared.ServerError:
+                return finish({"status": "error", "renders": [],
+                               "message": "Couldn't reach the Nota server. Try again in a moment."}, chat, cmd)
+            if body is None:
+                if alt.get("status") == "room_closed":
+                    return finish(alt, chat, cmd)
+                cmd = "cancel"
+            elif body["state"].get("status") == "active":
+                return finish(_close_bare_prompt(len(body["state"].get("players") or [])), chat, cmd)
+            else:
+                cmd = "cancel"  # lobby or between rounds: the host closes the room, anyone else leaves
     # Soft single-word commands: treat as normal guesses mid-round whenever they fit the board length
     if cmd in SOFT_CMD_WORDS and word is None:
         bare_w, fallback_cmd = SOFT_CMD_WORDS[cmd]

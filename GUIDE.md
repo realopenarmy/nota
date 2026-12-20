@@ -74,7 +74,7 @@ Nota: Here's the how-to-play video.
 Quick tips and the command list. Also `?` or `commands`. Works any time, including mid-game; it never uses a turn.
 
 You: `help`  
-Nota: In a shared room you get one guess per turn, then the turn passes: any word up to the board's length is a clue, a full-length word is your call. In a solo game guess as often as you like. / new game 5 — start a solo game (3–10 letters) / start 5 — or play a word once a friend joins; start 5 fast (or type fast in the lobby) for 2-min turns / …
+Nota: In a shared room you get one guess per turn, then the turn passes: any word up to the board's length is a clue, a full-length word is your call. In a solo game guess as often as you like. / new game 5: start a solo game (3–10 letters) / start 5: or play a word once a friend joins; start 5 fast (or type fast in the lobby) for 2-min turns / …
 
 `report a problem`
 
@@ -109,24 +109,24 @@ Tiles never change colour. Only the numbers tell you anything.
 
 Examples with the secret **WATER**:
 
-- `PLAY` **1–0** — shares A, but not in the same slot
-- `WA` **2–2** — W and A, both in place
-- `TREAT` **4–0** — T, R, E, A shared (only one T counts), none in place
+- `PLAY` **1–0**: shares A, but not in the same slot
+- `WA` **2–2**: W and A, both in place
+- `TREAT` **4–0**: T, R, E, A shared (only one T counts), none in place
 
 With the secret **PLANET**:
 
-- `STONE` **3–2** — T, N, E shared; N and E in place
-- `PLAN` **4–4** — all four in place
-- `TABLE` **4–1** — T, A, L, E shared; only E in place
+- `STONE` **3–2**: T, N, E shared; N and E in place
+- `PLAN` **4–4**: all four in place
+- `TABLE` **4–1**: T, A, L, E shared; only E in place
 - `PLATE` **5–4**
 - `CANE` **3–0**
 
 Repeated letters, with the secret **APPLE** (it has two P's):
 
-- `POP` **2–1** — APPLE has two P's, so both of POP's P's count. The second P is in slot 3, the same slot as one of APPLE's P's
-- `PUPPY` **2–1** — PUPPY has three P's, but APPLE only has two, so only two count
-- `PALE` **4–0** — P, A, L, E shared, none in place
-- `PULP` **3–0** — both of PULP's P's count because APPLE has two, and the L counts too. None are in place: APPLE's P's are in slots 2 and 3 and its L is in slot 4
+- `POP` **2–1**: APPLE has two P's, so both of POP's P's count. The second P is in slot 3, the same slot as one of APPLE's P's
+- `PUPPY` **2–1**: PUPPY has three P's, but APPLE only has two, so only two count
+- `PALE` **4–0**: P, A, L, E shared, none in place
+- `PULP` **3–0**: both of PULP's P's count because APPLE has two, and the L counts too. None are in place: APPLE's P's are in slots 2 and 3 and its L is in slot 4
 
 A guess longer than the hidden word, like `PROMPT` on a 5-letter board, is turned down and isn't counted as a guess.
 
@@ -196,6 +196,8 @@ Add a short note right after your guess (up to 140 characters) for table talk wi
 You: `plant beat that`  
 Nota: @ana: beat that (right above the updated board image for everyone else)
 
+On round 1 of a shared room, Nota adds one reminder line when the round opens: "Add banter after your guess, like PLANT beat that." You won't see it again after round 1.
+
 A clue word counts as your guess too. A second guess in a row is refused with whose turn it is. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
 
 `start` or `start 5` starts a round with an empty board.
@@ -205,7 +207,7 @@ Nota: K7P3 · round 1 · 5 letters · 1 min turns. Your turn, Ana (1:00).
 
 `board` (or `show board`)
 
-See the board and whose turn it is. During an active round, bare `board`, `rules`, `help`, `scores`, `leave`, and `cancel` ask with two buttons whether you meant to guess the word or run the command. You can also type `guess <word>` anytime.
+See the board and whose turn it is. During an active round, bare `board`, `rules`, `help`, `scores`, `leave`, `cancel`, and `close` ask with two buttons whether you meant to guess the word or run the command. You can also type `guess <word>` anytime.
 
 You: `show board`  
 Nota: K7P3 · round 1 · 5 letters. Your turn, Ana (0:42).
@@ -219,7 +221,9 @@ Nota: You left K7P3. Type new game or new shared game.
 
 - **Turns.** Players take turns in the order they joined, host first. The board marks whose turn it is.
 - **Your turn.** One guess per turn, then the turn passes to the next player, whether it was a clue or a call. A word of the full length is your call: right wins. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
-- **Not your turn?** Your words aren't counted; Nota tells you whose turn it is.
+- **Not your turn?** Your words aren't counted; Nota tells you whose turn it is, and shows you the latest board so you can catch up.
+- **Typing `close`.** During a round, a lone `close` could be your guess or a request to leave, so Nota asks with two buttons: **Guess CLOSE** or **Leave room** (**Close room** if you're the only one in it). In the lobby or between rounds, `close` closes the room if you're the host, and just leaves if you're not.
+- **Late alerts stay quiet.** If an alert shows up after you've already seen the board, or after the round is over, Nota says nothing instead of posting an old turn.
 - **Timer.** Every turn is 1 minute (with a quiet 15-second server delivery buffer and no mid-turn warning). If you do not play in time, your turn is skipped. If nobody plays for two full rounds, the game stops and shows the word.
 - **Alerts.** After each guess, every other player in the room gets the updated board picture with a short line saying who played and whose turn is next (the board lists the players and underlines whoever's turn it is in red; in a 2-player game, the other player is already next). Nota sets up and repairs its turn alerts automatically. No alerts or invite cards arriving? Your Nota's owner can type `setup status`: Nota sends a quiet test ping to its alert link and repairs it if it's broken (asking first only if the owner paused the routine).
 - **Ending a round.** First right call wins 1 point. Mid-round, `vote cancel` (or `cancel`) ends the round when more than half of the players vote. The other players' Notas are told right away ("@x wants to cancel the game (1 of 2 votes). Type vote cancel to agree, or keep playing to clear the vote.", with Cancel the game / Keep playing buttons), and everyone gets the result when it passes. Tapping **Keep playing** (or typing `keep playing`) clears the cancel votes for the round and tells the others ("@y wants to keep playing. The cancel vote was cleared."), so a later `vote cancel` starts from zero. If you repeat your own `vote cancel` while it is still pending, the players who haven't voted are reminded (at most once a minute). Your own reply tells you that you can type `leave` to quit right away (in a 2-player game that ends it; with 3 or more only you drop out); with only one player left, it ends at once and closes the room. Then, for example: "Type start to begin the game, or start 5 to play with 5-letter words (3 to 10). Or just type your first word. Friends can join K7P3 or invite @handle." (the host sees this; everyone else sees "Waiting for Ana to start the game.") The room keeps its own scores.
@@ -227,7 +231,7 @@ Nota: You left K7P3. Type new game or new shared game.
 - **Invites.** To get invites, your Nota's owner tells Nota their X handle once and asks it to turn on invites. If you haven't given Nota your handle yet, it reminds you at most once a day when you start or join a shared game; say your handle (or "skip") and it stops. Invites go only to the Nota that registered that handle; a room can send up to 10 invites an hour.
 - **A new room while you're in one.** In the lobby or between rounds, `new shared game` asks "You're in K7P3, between rounds. Close it and open a new room?" Say yes and the host closes the room for everyone (anyone else just leaves it), then a new room opens. During a round Nota still says to type `leave` first. If a friend invites you to the room you're already in, Nota says "You're already in K7P3 with @ana. Type board to see it."
 - **Switching rooms.** If a friend invites you to another room while you're in K7P3, Nota shows the invite with a **Leave K7P3 and join XMYK** button (and **Stay in K7P3**). One tap leaves K7P3 and joins XMYK; or type `leave and join XMYK`. If you're not the host and type `start`, Nota says "Only the host (@ana) can start. Type leave, then new shared game, to host your own." with a **Leave and open my own room** button, which leaves and opens your own room in one tap.
-- **Family-friendly mode.** The host can type `family` (or `family on`) in the lobby or between rounds to turn it on, and `family off` to turn it off. When it's on, crude words are turned down with "Keep it family-friendly—try another word." and don't use the turn. During a round, typing `family` is just a guess.
+- **Family-friendly mode.** The host can type `family` (or `family on`) in the lobby or between rounds to turn it on, and `family off` to turn it off. When it's on, crude words are turned down with "Keep it family-friendly, try another word." and don't use the turn. During a round, typing `family` is just a guess.
 - **Dark mode.** Type `dark mode` for a dark board and `light mode` to go back to the light paper board. It is off by default, and your choice stays for your solo and shared games. Bare `dark` or `light` also switches it, except during an active round whose words are that length (4 letters for `dark`, 5 letters for `light`), where it is played as a guess; `dark mode` and `light mode` always switch it.
 - **Two Notas on one computer.** They share one alert link. A second Nota asks "Turn alerts are going to another Nota on this computer. Move them here?" with Yes or Keep as is; if you keep it, it asks again at most once a day.
 - **Plain words work too.** `quit room`, `exit room`, `close room` and `cancel invite` all mean `leave`. `new multiplayer game` (or `start multiplayer game`) means `new shared game`. `start new game` asks "Solo, or with a friend?" with **Play solo** and **Play with a friend** buttons. "Start a shared game and invite @ben", "new game with @ben" or "play with @ben" opens a room and invites @ben in one step. In the lobby or between rounds, typing `quit` or `exit` asks "Did you mean leave?" with **Leave** and **Stay** buttons, instead of being played as a word; during a round, `quit` is a guess like any word.

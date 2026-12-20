@@ -292,7 +292,8 @@ def test_playbook_and_guide_describe_the_handle_reminders():
     assert "hasn't turned on invites by handle yet" in gd and "hasn't set up invites" not in gd
     version = (ROOT / "VERSION").read_text().strip()
     log = (ROOT / "CHANGELOG.md").read_text()
-    assert log.split("## ")[1].startswith(version)
+    released = [s for s in log.split("## ")[1:] if not s.startswith("Unreleased")]  # an Unreleased batch may sit on top
+    assert released[0].startswith(version)
     assert "## 2026-12-11.3" in log and "## 2026-12-11.4" in log
     assert "vote_cancel" in pb and "Keep playing" in pb or "keep playing" in pb
 

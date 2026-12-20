@@ -84,7 +84,7 @@ def test_guess_with_note_strips_quotes_caps_140_and_relays_cleanly(fake):
     assert len(guess_calls[-1][1]["note"]) == 140
 
     # Other players receive ONLY "@sender: <note>" (no quotes, no extra clue/turn text) + board
-    ben_state = {**after, "you": "@ben", "turn": {**after["turn"], "you": True}}
+    ben_state = {**after, "you": "@ben", "turn": {**after["turn"], "you": True, "seq": 3}}
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": ben_state})
     ev_yt = json.dumps({"nota_event": {"v": 1, "id": "yt-note-1", "type": "your_turn", "room": "K7P3"}})
     r_yt = shared.event("main", ev_yt)
@@ -92,7 +92,7 @@ def test_guess_with_note_strips_quotes_caps_140_and_relays_cleanly(fake):
     assert r_yt["message"] == "@ana: beat that"
     assert r_yt["renders"][0]["your_turn"] is True
 
-    cy_state = {**after, "you": "@cy", "turn": {**after["turn"], "you": False}}
+    cy_state = {**after, "you": "@cy", "turn": {**after["turn"], "you": False, "seq": 4}}
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": cy_state})
     ev_bu = json.dumps({"nota_event": {"v": 1, "id": "bu-note-1", "type": "board_updated", "room": "K7P3"}})
     r_bu = shared.event("main", ev_bu)
