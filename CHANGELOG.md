@@ -2,7 +2,7 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
-## Unreleased (batch-2026-12-20)
+## 2026-12-20.1 (Dec 20, 2026)
 
 Cleaner catch-ups, quiet late alerts, a safer `close`, and a one-line banter hint for new players.
 
