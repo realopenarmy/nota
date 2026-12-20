@@ -2,7 +2,7 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
-## Unreleased (batch-2026-12-18)
+## 2026-12-19.2 (Dec 19, 2026)
 
 Board-first turns with a visual YOUR TURN badge, turn-attached table talk, 1-minute turns, full command-vs-guess protection, and a Not now option between rounds.
 
