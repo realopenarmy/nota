@@ -14,12 +14,14 @@ import {
   type HookOutcome, type HookStatus, type PingRec, type WakeResult,
   brokenView, isRefusal, nextBroken, ownerCallNeedsWrite, shouldRelease, type Broken,
   nextInviteRetryAt, popDueInviteRetries, pruneInviteRetries, scheduleInviteRetry, type InviteRetry,
+  HOOK_RETRY_DELAY_MS, RETRYABLE_HOOK_TYPES, applyStatIncrements, summarizeStats, type StatCounts, type StatsStore,
 } from "./logic";
 import { familyBlocked, secretWords, validBlob } from "./words";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
   TEST_KEY?: string;
+  ADMIN_KEY?: string;
   ALLOW_HTTP_HOOKS?: string; // local dev only
   IP_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
   MISS_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> }; // wrong room codes per IP
@@ -48,6 +50,9 @@ interface Last {
   status: "won" | "cancelled" | "timeout" | "abandoned"; word: string; winner: string | null;
   points: number; guesses: number; votes: number; players: number; round: number; endedAt: number; note?: string;
 }
+interface HookRetry {
+  id: string; playerId: string; hookUrl: string; event: Record<string, unknown>; dueAt: number;
+}
 interface RoomState {
   code: string; createdAt: number; lastActive: number; host: string; players: Player[];
   status: "lobby" | "active" | "over"; round: number; game: Game | null; last: Last | null;
@@ -56,6 +61,7 @@ interface RoomState {
   wordLength: number | null;
   invitesSent?: number[];
   familyFriendly?: boolean; // host toggle (family / family off); off by default
+  hookRetries?: HookRetry[];
 }
 interface HandleRec {
   handle: string; keyHash: string; hook: Hook | null; invites: Invite[]; inbound: number[];
@@ -126,6 +132,7 @@ export class Room extends DurableObject<Env> {
   private alarmFor(r: RoomState): number {
     let next = r.lastActive + r.cfg.idleMs;
     if (r.status === "active" && r.game) next = Math.min(next, r.game.skipAt);
+    for (const hr of r.hookRetries ?? []) next = Math.min(next, hr.dueAt);
     return next;
   }
 
@@ -153,10 +160,37 @@ export class Room extends DurableObject<Env> {
     await this.save();
   }
 
-  private async destroy(): Promise<void> {
+  private async destroy(countAbandoned = true): Promise<void> {
+    const abandonedLobby = countAbandoned && !!this.room && this.room.round === 0;
     this.room = null;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    if (abandonedLobby) this.bumpStats({ rooms_abandoned_lobby: 1 });
+  }
+
+  private bumpStats(increments: Partial<StatCounts>): void {
+    try {
+      const stub = this.env.ROOMS.getByName("#stats") as unknown as Room;
+      if (typeof stub?.statsBump !== "function") return;
+      this.ctx.waitUntil(stub.statsBump(increments).catch(() => undefined));
+    } catch { /* never block or break gameplay */ }
+  }
+
+  private statsQueue: Promise<void> = Promise.resolve();
+
+  async statsBump(increments: Partial<StatCounts>, nowMs?: number): Promise<void> {
+    const task = this.statsQueue.then(async () => {
+      const cur = await this.ctx.storage.get<StatsStore>("stats");
+      const next = applyStatIncrements(cur, increments, nowMs ?? Date.now());
+      await this.ctx.storage.put("stats", next);
+    });
+    this.statsQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  async statsRead(nowMs?: number): Promise<Record<string, unknown>> {
+    const cur = await this.ctx.storage.get<StatsStore>("stats");
+    return summarizeStats(cur, nowMs ?? Date.now());
   }
 
   private async auth(token: unknown): Promise<Player | Reply> {
@@ -289,9 +323,13 @@ export class Room extends DurableObject<Env> {
   }
 
   // Run the fetch on this (delivery) object. waitUntil keeps it going if the room stops awaiting.
-  async hookDeliver(hook: Hook, event: Record<string, unknown>, idempotencyKey?: string): Promise<HookOutcome> {
+  async hookDeliver(hook: Hook, event: Record<string, unknown>, idempotencyKey?: string, isRetry = false): Promise<HookOutcome> {
     const p = Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS, idempotencyKey);
-    this.ctx.waitUntil(p.then(() => undefined, () => undefined).then(() => this.dropDeliveryStorage()));
+    this.ctx.waitUntil(p.then((o) => {
+      this.bumpStats(isRetry
+        ? (o.ok ? { webhook_retried_ok: 1 } : { webhook_retried_failed: 1 })
+        : (o.ok ? { webhook_ok: 1 } : { webhook_failed: 1 }));
+    }, () => undefined).then(() => this.dropDeliveryStorage()));
     return p;
   }
 
@@ -302,20 +340,38 @@ export class Room extends DurableObject<Env> {
    */
   private async dropDeliveryStorage(): Promise<void> {
     try {
-      if (this.room || (await this.ctx.storage.get("handle"))) return;
+      if (this.room || (await this.ctx.storage.get("handle")) || (await this.ctx.storage.get("stats"))) return;
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
     } catch { /* best effort */ }
   }
 
   // Start the fetch and return at once so the room's output gate is not held. `back` reports a refusal (or,
-  // when the player is flagged, a 2xx) to the room so it can set or clear that player's alerts_broken flag.
-  async hookAccept(hook: Hook, event: Record<string, unknown>, back?: { room: string; player: string; reportOk: boolean }): Promise<void> {
-    this.ctx.waitUntil(Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS).then(async (o) => {
-      if (!back || !(isRefusal(o.status) || (o.ok && back.reportOk))) return;
-      try {
-        await (this.env.ROOMS.getByName(back.room) as unknown as Room).playerWake(back.player, hook.url, o.status);
-      } catch { /* the room may be gone */ }
+  // when the player is flagged, a 2xx) to the room so it can set or clear that player's alerts_broken flag,
+  // and schedules one automatic retry (~25 s later) if a game_started or your_turn webhook fails.
+  async hookAccept(
+    hook: Hook,
+    event: Record<string, unknown>,
+    back?: { room: string; player: string; reportOk: boolean; isRetry?: boolean; idempotencyKey?: string },
+  ): Promise<void> {
+    this.ctx.waitUntil(Room.post(hook, event, 1, WEBHOOK_TIMEOUT_MS, back?.idempotencyKey).then(async (o) => {
+      this.bumpStats(back?.isRetry
+        ? (o.ok ? { webhook_retried_ok: 1 } : { webhook_retried_failed: 1 })
+        : (o.ok ? { webhook_ok: 1 } : { webhook_failed: 1 }));
+      if (!back) return;
+      const roomStub = this.env.ROOMS.getByName(back.room) as unknown as Room;
+      if (isRefusal(o.status) || (o.ok && back.reportOk)) {
+        try {
+          await roomStub.playerWake(back.player, hook.url, o.status);
+        } catch { /* the room may be gone */ }
+      }
+      if (!o.ok && !back.isRetry && RETRYABLE_HOOK_TYPES.has(String(event.type))) {
+        try {
+          if (typeof roomStub?.scheduleHookRetry === "function") {
+            await roomStub.scheduleHookRetry(back.player, hook.url, event);
+          }
+        } catch { /* the room may be gone */ }
+      }
     }).finally(() => this.dropDeliveryStorage()));
   }
 
@@ -337,6 +393,30 @@ export class Room extends DurableObject<Env> {
     if (nb === undefined) return;
     if (nb) p.broken = nb; else delete p.broken;
     await this.save();
+  }
+
+  /** Called by a delivery object when a game_started or your_turn webhook fails: schedule one retry ~25 s later. */
+  async scheduleHookRetry(playerId: string, hookUrl: string, event: Record<string, unknown>): Promise<void> {
+    const r = this.room;
+    if (!r || r.status !== "active" || !r.game) return;
+    if (event.round !== undefined && Number(event.round) !== r.round) return;
+    const p = r.players.find((x) => x.id === playerId);
+    if (!p || !p.hook || p.hook.url !== hookUrl) return;
+    const id = String(event.id ?? "");
+    if (!id) return;
+    const list = r.hookRetries ?? [];
+    if (list.some((x) => x.id === id)) return;
+    list.push({ id, playerId, hookUrl, event, dueAt: Date.now() + HOOK_RETRY_DELAY_MS });
+    r.hookRetries = list;
+    await this.save();
+  }
+
+  private sendRetries(jobs: { to: Player; event: Record<string, unknown>; id: string }[]): void {
+    if (!jobs.length) return;
+    this.ctx.waitUntil(Promise.all(jobs.map(({ to, event, id }) =>
+      this.hookStub(`${id}-r1`).hookAccept(to.hook!, event, {
+        room: String(event.room), player: to.id, reportOk: !!to.broken, isRetry: true, idempotencyKey: id,
+      }))));
   }
 
   private others(except: Player | null): Player[] {
@@ -372,11 +452,14 @@ export class Room extends DurableObject<Env> {
     const r = this.room!;
     const g = r.game!;
     r.status = "over";
+    delete r.hookRetries;
     r.last = {
       status, word: g.secret, winner: winner?.name ?? null, points, guesses: g.rows.length,
       votes: g.votes.length, players: r.players.length, round: r.round, endedAt: now,
       ...(note ? { note } : {}),
     };
+    if (status === "won") this.bumpStats({ games_won: 1 });
+    else if (status === "cancelled") this.bumpStats({ games_canceled: 1 });
   }
 
   private overEvents(except: Player | null): Outgoing[] {
@@ -472,6 +555,10 @@ export class Room extends DurableObject<Env> {
     if (hook === "bad") return err(400, "bad_webhook", "The webhook must be an https URL (and the key plain text).");
     me.hook = hook;
     delete me.broken; // a new or re-registered hook starts clean
+    if (this.room?.hookRetries?.length) {
+      const left = this.room.hookRetries.filter((x) => x.playerId !== me.id);
+      if (left.length) this.room.hookRetries = left; else delete this.room.hookRetries;
+    }
     await this.ctx.storage.delete(`ping:p:${me.id}`);
     await this.save();
     return this.ok(me, "webhook_saved");
@@ -494,11 +581,13 @@ export class Room extends DurableObject<Env> {
     r.round += 1;
     r.status = "active";
     r.last = null;
+    delete r.hookRetries;
     const first = r.players[0].id;
     const g: Game = { secret, startedAt: now, rows: [], turn: first, turnStart: now, deadline: 0, skipAt: 0, nudged: false, turnSeq: 0, votes: [], skipsInRow: 0 };
     this.beginTurn(g, first, now);
     r.game = g;
     for (const p of r.players) p.skipsInRow = 0;
+    this.bumpStats({ games_started: 1 });
     return g;
   }
 
@@ -716,6 +805,10 @@ export class Room extends DurableObject<Env> {
     const g = r.status === "active" ? r.game : null;
     const hadTurn = g?.turn === me.id;
     r.players.splice(idx, 1);
+    if (r.hookRetries?.length) {
+      const left = r.hookRetries.filter((x) => x.playerId !== me.id);
+      if (left.length) r.hookRetries = left; else delete r.hookRetries;
+    }
     if (!r.players.length) {
       await this.destroy();
       return { http: 200, body: { ok: true, status: "left", room_closed: true } };
@@ -1009,7 +1102,7 @@ export class Room extends DurableObject<Env> {
 
   async testDestroy(): Promise<Reply> {
     const had = !!this.room;
-    await this.destroy();
+    await this.destroy(false);
     return { http: 200, body: { ok: true, status: "destroyed", existed: had } };
   }
 
@@ -1037,7 +1130,7 @@ export class Room extends DurableObject<Env> {
     this.ctx.waitUntil(Promise.all(due.map(({ invite, attempt }) => {
       const event = { v: 1, type: "invited", handle: rec.handle, ...invite };
       const deliveryId = `${invite.id}-r${attempt}`;
-      return this.hookStub(deliveryId).hookDeliver(hook, event, deliveryId).then(async (o) => {
+      return this.hookStub(deliveryId).hookDeliver(hook, event, deliveryId, true).then(async (o) => {
         if (!(isRefusal(o.status) || (o.ok && flagged))) return;
         await this.handleWake(hook.url, o.status);
       }).catch(() => undefined);
@@ -1055,8 +1148,25 @@ export class Room extends DurableObject<Env> {
     const now = Date.now();
     if (now >= r.lastActive + r.cfg.idleMs) { await this.destroy(); return; }
     const out: Outgoing[] = [];
+    const retryJobs: { to: Player; event: Record<string, unknown>; id: string }[] = [];
+    if (r.hookRetries?.length) {
+      const future: HookRetry[] = [];
+      for (const hr of r.hookRetries) {
+        if (hr.dueAt <= now) {
+          const p = r.players.find((x) => x.id === hr.playerId);
+          if (r.status === "active" && r.game && p?.hook && p.hook.url === hr.hookUrl
+              && (hr.event.round === undefined || Number(hr.event.round) === r.round)) {
+            retryJobs.push({ to: p, event: hr.event, id: hr.id });
+          }
+        } else {
+          future.push(hr);
+        }
+      }
+      if (future.length) r.hookRetries = future; else delete r.hookRetries;
+    }
     const g = r.status === "active" ? r.game : null;
     if (g && now >= g.skipAt) {
+      this.bumpStats({ turn_timeouts: 1 });
       const skipped = r.players.find((p) => p.id === g.turn)!;
       skipped.skipsInRow += 1;
       g.skipsInRow += 1;
@@ -1072,5 +1182,6 @@ export class Room extends DurableObject<Env> {
     await this.save();
     // Don't await delivery: a long webhook must not block every other request on this room.
     this.send(out);
+    this.sendRetries(retryJobs);
   }
 }

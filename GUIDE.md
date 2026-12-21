@@ -183,7 +183,7 @@ Leaves an invite for later, or parks the room quietly between rounds (it's what 
 
 `invites`
 
-See the invites waiting for you. Each one lasts 24 hours, or until its room closes.
+See the invites waiting for you. Each one lasts 24 hours, or until its room closes. If an invite arrives and you miss the alert, Nota adds a one-line reminder under your next reply ("You have a room invite waiting: type invites to see it.") once per invite.
 
 You: `invites`  
 Nota: Invites waiting: 1. @ana · room K7P3 · 5 letters · 23h left. Type join to play.
@@ -198,7 +198,7 @@ Add a short note right after your guess (up to 140 characters) for table talk wi
 You: `plant beat that`  
 Nota: @ana: beat that (right above the updated board image for everyone else)
 
-On round 1 of a shared room, Nota adds one reminder line when the round opens: "Add banter after your guess, like PLANT beat that." You won't see it again after round 1.
+On round 1 of a shared room, Nota adds one reminder line when the round opens: "Add banter after your guess, like PLANT beat that." You won't see it again after round 1. Prefer clean boards without table talk? Type `banter off` (or `mute banter`, `no banter`, `turn off banter`) to hide incoming banter and keep multi-word replies from being played as guesses. Type `banter on` anytime to bring it back. It is per-chat, so everyone else in the room can keep using banter normally.
 
 A clue word counts as your guess too. A second guess in a row is refused with whose turn it is. A word Nota rejects (not a word, too long) or one already tried doesn't use your turn.
 
@@ -209,7 +209,7 @@ Nota: K7P3 · round 1 · 5 letters · 1 min turns. Your turn, Ana (1:00).
 
 `board` (or `show board`)
 
-See the board and whose turn it is. During an active round, bare `board`, `rules`, `help`, `scores`, `leave`, `cancel`, and `close` ask with two buttons whether you meant to guess the word or run the command. You can also type `guess <word>` anytime.
+See the board and whose turn it is. During an active round, bare `board`, `rules`, `help`, `scores`, `leave`, `cancel`, `close`, and `invite` ask whether you meant to guess the word or run the command only when that word fits the board and has not already been tried. Otherwise safe commands (`board`, `rules`, `help`, `scores`, `invite`) run right away, and destructive ones (`leave`, `cancel`, `close`) show a simple two-button confirmation. You can also type `guess <word>` anytime.
 
 You: `show board`  
 Nota: K7P3 · round 1 · 5 letters. Your turn, Ana (0:42).

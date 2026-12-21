@@ -14,7 +14,7 @@ from . import game
 from . import rules
 from . import shared
 from .paths import HOME
-from .store import chat_key, locked_chat
+from .store import chat_banter, chat_key, locked_chat
 from . import updates
 
 COMMANDS = ("new", "guess", "vote", "board", "scores", "rules", "help")
@@ -42,6 +42,12 @@ SAY_PATTERNS = [
     # switch it too, except during an active round of that word's length (4 for dark, 5 for light), where they
     # are guesses
     (re.compile(r"^\s*(dark|light)[\s-]+mode\s*[.!]*\s*$", re.I), "theme_set"),
+    # banter (on by default, per chat): "banter off" / "banter on" and natural variants
+    (re.compile(r"^\s*banter\s+(on|off)\s*[.!]*\s*$", re.I), "banter_set"),
+    (re.compile(r"^\s*turn\s+(on|off)\s+banter\s*[.!]*\s*$", re.I), "banter_set"),
+    (re.compile(r"^\s*turn\s+banter\s+(on|off)\s*[.!]*\s*$", re.I), "banter_set"),
+    (re.compile(r"^\s*(enable|unmute)\s+banter\s*[.!]*\s*$", re.I), "banter_on"),
+    (re.compile(r"^\s*(?:(?:disable|mute)\s+banter|no\s+banter)\s*[.!]*\s*$", re.I), "banter_off"),
     (re.compile(r"^\s*leave\s+(?:game|room)\s*[.!]*\s*$", re.I), "leave"),
     (re.compile(r"^\s*leave\s*[.!]*\s*$", re.I), "leave_bare"),
     # one-tap buttons: "Leave OLD and join NEW" (invite while in another room), "Leave and open my own room"
@@ -246,7 +252,7 @@ def parse(text: str) -> tuple[str, str | None] | None:
         m = rx.match(text)
         if m:
             extra = m.group(1) if cmd in ("shared_new", "shared_new_confirm", "shared_join", "new", "invite",
-                                          "leave_and_join", "leave_and_open", "family_set", "theme_set") else None
+                                          "leave_and_join", "leave_and_open", "family_set", "theme_set", "banter_set") else None
             return _tag_leave(text, cmd), extra
     m = PREFIXED.match(text)
     if m:
@@ -364,6 +370,8 @@ def run_shared(cmd: str, chat: str, player: str | None, word: str | None) -> dic
                 return alt
             if body["state"].get("status") != "active":
                 return {"status": "ignored", "message": "", "renders": []}
+        if not chat_banter(chat):
+            note = None
         return shared.guess(chat, w, bare=(cmd == "guess_note"), note=note or None)
     if cmd in ("bare", "guess"):
         w = word or ""
@@ -497,9 +505,9 @@ def chat_theme(chat: str) -> str:
         return "dark" if st.get("theme") == "dark" else "light"
 
 
-def _active_round_length(chat: str, bubble_gone: bool = False) -> tuple[int | None, dict | None]:
-    """Length of the active round this chat is playing (solo or shared), or None outside a round.
-    Returns (length, error/gone result) when a shared room's state can't be read."""
+def _active_board_info(chat: str, bubble_gone: bool = False) -> tuple[dict | None, dict | None]:
+    """Active round info ({mode, length, tried, players}) for this chat (solo or shared), or None outside a round.
+    Returns (info, error/gone result) when a shared room's state can't be read."""
     if shared.current_room(chat):
         try:
             rec, body, alt = shared._act(chat, "state", sync_name=False)
@@ -509,10 +517,47 @@ def _active_round_length(chat: str, bubble_gone: bool = False) -> tuple[int | No
         if body is None:
             return None, (alt if bubble_gone and alt.get("status") == "room_closed" else None)
         st = body["state"]
-        return (int(st["length"]) if st.get("status") == "active" and st.get("length") else None), None
+        if st.get("status") == "active" and st.get("length"):
+            tried = {(r.get("word") or "").upper() for r in (st.get("rows") or []) if r.get("word")}
+            return {"mode": "shared", "length": int(st["length"]), "tried": tried,
+                    "players": len(st.get("players") or [])}, None
+        return None, None
     with locked_chat(chat) as st:
         g = game.active_game(st)
-        return (len(g["secret"]) if g else None), None
+        if g:
+            tried = {(p.get("word") or "").upper() for p in (g.get("probes") or []) if p.get("word")}
+            return {"mode": "solo", "length": len(g["secret"]), "tried": tried, "players": 1}, None
+        return None, None
+
+
+def _active_round_length(chat: str, bubble_gone: bool = False) -> tuple[int | None, dict | None]:
+    """Length of the active round this chat is playing (solo or shared), or None outside a round."""
+    info, err = _active_board_info(chat, bubble_gone=bubble_gone)
+    return (info["length"] if info else None), err
+
+
+def _word_can_be_guessed(word: str, info: dict) -> bool:
+    """True when word fits on the current board and has not already been tried."""
+    w = word.upper()
+    return len(w) <= info["length"] and w not in info["tried"]
+
+
+def set_banter(chat: str, on: bool) -> dict:
+    on = bool(on)
+    with locked_chat(chat) as st:
+        before = st.get("banter") is not False
+        if on:
+            st.pop("banter", None)
+        else:
+            st["banter"] = False
+    if before == on:
+        msg = "Banter is already on." if on else "Banter is already off. Type banter on to bring it back."
+    elif on:
+        msg = "Banter is on. Add a short note after your guess, like PLANT beat that."
+    else:
+        msg = "Banter is off. Incoming banter is hidden and multi-word messages won't be played as guesses. Type banter on to bring it back."
+    return {"status": "banter_set", "message": msg, "banter": on, "renders": []}
+
 
 
 def _theme_board(chat: str) -> list[dict]:
@@ -606,6 +651,13 @@ def finish(res: dict, chat: str, cmd: str) -> dict:
             out["alerts_owner_check"] = True
         # alerts_broken / alerts_hint / handle_notice for the playbook (not in a routine run: it can't repair itself)
         out.update(shared.pending_notices())
+        if (cmd not in ("invites", "join_invite", "join_invite_direct", "shared_join", "leave_and_join", "shared_new", "shared_new_confirm")
+                and out.get("status") not in ("error", "rate_limited", "invites", "invited")
+                and not out.get("duplicate")):
+            rem = shared.pending_invite_reminder(chat)
+            if rem:
+                out["message"] = (out.get("message", "") + "\n" + rem).strip()
+                out["pending_invite_reminder"] = True
     out["images"] = images
     out["image"] = images[0] if images else None
     out["files"] = files
@@ -623,14 +675,17 @@ def _prompt(q: str, l1: str, v1: str, l2: str, v2: str) -> dict:
 
 def _solo_leave(cmd: str, chat: str) -> dict:
     """Leave words outside a shared room. Inside a room they never reach here."""
-    active = _solo_active(chat)
+    info, _ = _active_board_info(chat)
     if cmd == "leave_bare":
-        if active:
-            return _prompt("Did you mean to guess LEAVE, or end this solo game?",
-                           "Guess LEAVE", "guess leave", "End game", "vote cancel")
+        if info:
+            if _word_can_be_guessed("leave", info):
+                return _prompt("Did you mean to guess LEAVE, or end this solo game?",
+                               "Guess LEAVE", "guess leave", "End game", "vote cancel")
+            return _prompt("End this solo round and reveal the word?",
+                           "End game", "vote cancel", "Keep playing", "keep playing")
         return {"status": "not_in_room", "message": NOT_IN_ROOM, "renders": []}
     if cmd == "leave_game":
-        if active:
+        if info:
             return _prompt("End this solo round and reveal the word?",
                            "End game", "vote cancel", "Keep playing", "keep playing")
         return {"status": "no_game", "message": "No game is running. Type new game or new shared game.", "renders": []}
@@ -642,24 +697,39 @@ def _invite_hint() -> dict:
 
 
 def _bare_invite(chat: str) -> dict:
-    """Bare "invite": on a 6+ letter board it could be a guess, so ask; otherwise say how to invite."""
-    length, err = _active_round_length(chat, bubble_gone=True)
+    """Bare "invite": if INVITE fits and was not yet tried, ask; otherwise say how to invite."""
+    info, err = _active_board_info(chat, bubble_gone=True)
     if err is not None:
         return err
-    if length is not None and length >= len("invite"):
+    if info is not None and _word_can_be_guessed("invite", info):
         return _prompt("Did you mean to guess INVITE, or invite someone?",
                        "Guess INVITE", "guess invite", "How to invite", "how to invite")
     return _invite_hint()
 
 
-def _close_bare_prompt(players: int) -> dict:
-    """Bare "close" during an active shared round: guess the word CLOSE, or leave (close, if alone) the room."""
+def _close_bare_prompt(players: int, can_guess: bool = True) -> dict:
+    """Bare "close" during an active shared round: offer Guess CLOSE only when legal, else clean confirm."""
+    if not can_guess:
+        if players <= 1:
+            return _prompt("Close this room?", "Close room", "close room", "Stay", "stay in room")
+        return _prompt("Leave this room?", "Leave room", "leave room", "Stay", "stay in room")
     if players <= 1:
         q, l2, v2 = "Did you mean to guess CLOSE, or close the room?", "Close room", "close room"
     else:
         q, l2, v2 = "Did you mean to guess CLOSE, or leave the room?", "Leave room", "leave room"
     return {"status": "disambiguate", "message": q, "question": q, "renders": [],
             "buttons": [{"label": "Guess CLOSE", "value": "guess close"}, {"label": l2, "value": v2}]}
+
+
+def _destructive_confirm(cmd: str, in_room: bool) -> dict:
+    """Clean 2-button confirm for destructive mid-round commands when guessing the word is invalid."""
+    if cmd == "leave_bare":
+        return _prompt("Leave this room?", "Leave room", "leave room", "Stay", "stay in room")
+    if cmd == "cancel_bare":
+        if in_room:
+            return _prompt("Vote to cancel this round?", "Vote cancel", "vote cancel", "Keep playing", "keep playing")
+        return _prompt("End this solo round and reveal the word?", "End game", "vote cancel", "Keep playing", "keep playing")
+    return _disambiguate(cmd)
 
 
 def _disambiguate(cmd: str) -> dict:
@@ -684,8 +754,24 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         return finish(_bare_invite(chat), chat, cmd)
     if cmd == "how_invite":
         return finish(_invite_hint(), chat, cmd)
+    if cmd in ("banter_set", "banter_on", "banter_off"):
+        prior = (shared.seen_get(chat, msg_id) if in_room else _solo_seen(chat, msg_id)) if msg_id else None
+        if prior is not None:
+            return finish(dict(prior, duplicate=True), chat, cmd)
+        on = True if cmd == "banter_on" else False if cmd == "banter_off" else ((word or "").lower() == "on")
+        res = set_banter(chat, on)
+        if msg_id:
+            if in_room:
+                shared.seen_put(chat, msg_id, res)
+            else:
+                _solo_seen_put(chat, msg_id, res)
+        return finish(res, chat, cmd)
+    if cmd == "guess_note" and not chat_banter(chat):
+        return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)
+    started_from_start = False
     if not in_room and (cmd == "start_direct" or (cmd == "start" and (word or "").isdigit())):
         cmd = "new"  # outside a room, "start game [N]" / "start N" starts a solo game, like "new game [N]"
+        started_from_start = True
     if cmd == "close_bare" and word is None:
         if not in_room:
             cmd, word = "bare", "close"  # outside a room it is an ordinary word (a solo guess, or ignored)
@@ -700,7 +786,10 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                     return finish(alt, chat, cmd)
                 cmd = "cancel"
             elif body["state"].get("status") == "active":
-                return finish(_close_bare_prompt(len(body["state"].get("players") or [])), chat, cmd)
+                st = body["state"]
+                tried = {(r.get("word") or "").upper() for r in (st.get("rows") or []) if r.get("word")}
+                can_guess = len("CLOSE") <= int(st.get("length") or 0) and "CLOSE" not in tried
+                return finish(_close_bare_prompt(len(st.get("players") or []), can_guess=can_guess), chat, cmd)
             else:
                 cmd = "cancel"  # lobby or between rounds: the host closes the room, anyone else leaves
     # Soft single-word commands: treat as normal guesses mid-round whenever they fit the board length
@@ -713,13 +802,17 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             cmd, word = "bare", bare_w
         else:
             cmd = fallback_cmd
-    # The 6 mid-round commands: ask with 2 buttons during ANY active round (regardless of board length)
+    # Mid-round commands: offer "Guess WORD" only when the word fits the board and was not already tried
     elif cmd in DISAMBIGUATE_CMDS and word is None:
-        length, err = _active_round_length(chat, bubble_gone=True)
+        info, err = _active_board_info(chat, bubble_gone=True)
         if err is not None:
             return finish(err, chat, cmd)
-        if length is not None:
-            return finish(_disambiguate(cmd), chat, cmd)
+        if info is not None:
+            bare_w = DISAMBIGUATE_CMDS[cmd][0]
+            if _word_can_be_guessed(bare_w, info):
+                return finish(_disambiguate(cmd), chat, cmd)
+            if cmd in ("leave_bare", "cancel_bare"):
+                return finish(_destructive_confirm(cmd, in_room), chat, cmd)
         cmd = DISAMBIGUATE_CMDS[cmd][0]
     if cmd == "guide":
         return finish(game.guide(), chat, "guide")
@@ -879,7 +972,9 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                 if cmd in ("new", "guess", "vote", "bare") and not player:
                     raise SystemExit(f"--player is required for {cmd}")
                 if cmd == "new":
-                    res = game.new_game(st, player, t, rng, secret, length=word)
+                    prefix = ("No shared room open, so I started a solo game. Type new shared game to play with friends."
+                              if started_from_start else "New game!")
+                    res = game.new_game(st, player, t, rng, secret, length=word, prefix=prefix)
                 elif cmd == "guess":
                     res = game.guess(st, player, word or "", t)
                 elif cmd == "vote":
@@ -920,7 +1015,7 @@ def say(text: str, chat: str, player: str | None, now: float | None = None, msg_
         cmd, word = parsed
         out = run(cmd, chat, player, word, now, msg_id)
     else:
-        gn = parse_guess_note(text)
+        gn = parse_guess_note(text) if chat_banter(chat) else None
         if gn:
             cmd = "guess_note"
             out = run("guess_note", chat, player, f"{gn[0]} {gn[1]}", now, msg_id)

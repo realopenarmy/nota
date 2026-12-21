@@ -318,8 +318,28 @@ def _header(img, length: int | None, sub: str | None = "Shorter words are fine",
     _tally(img, left + 4, y0 + 10, 38, C("SEAL"), 2.6)
     _text(img, (left + tally_w + gap, y0), "Nota", tf, C("INK"), "lm")
     if length:
-        label = f"{length} LETTERS" + (f"  \u00b7  ROOM {room}" if room else "")
-        _tracked(img, (cx, y0 + 86), label, serif(18), C("MUTED"), 4.2)
+        len_text = f"{length} LETTERS"
+        len_font = serif(26, "Bold")
+        len_tr = 3.2
+        if room:
+            room_text = f"  \u00b7  ROOM {room}"
+            room_font = serif(20, "Semibold")
+            room_tr = 3.0
+            d_hdr = ImageDraw.Draw(img)
+            lw = [len_font.getlength(c) for c in len_text]
+            rw = [room_font.getlength(c) for c in room_text]
+            total = (sum(lw) + len_tr * S * max(0, len(len_text) - 1)
+                     + sum(rw) + room_tr * S * max(0, len(room_text) - 1))
+            x = cx * S - total / 2
+            y = (y0 + 86) * S
+            for c, wd in zip(len_text, lw):
+                d_hdr.text((x, y), c, font=len_font, fill=C("INK"), anchor="lm")
+                x += wd + len_tr * S
+            for c, wd in zip(room_text, rw):
+                d_hdr.text((x, y), c, font=room_font, fill=C("MUTED"), anchor="lm")
+                x += wd + room_tr * S
+        else:
+            _tracked(img, (cx, y0 + 86), len_text, len_font, C("INK"), len_tr)
     if sub:
         _text(img, (cx, y0 + 126), sub, italic(24), C("DIM"))
 

@@ -79,7 +79,8 @@ def status_line(game: dict) -> str:
 # ---------- commands ----------
 
 def new_game(state: dict, player: str, now: float, rng: random.Random | None = None,
-             secret: str | None = None, length: int | str | None = None) -> dict:
+             secret: str | None = None, length: int | str | None = None,
+             prefix: str = "New game!") -> dict:
     g = active_game(state)
     if g:
         return {"status": "game_active",
@@ -88,7 +89,7 @@ def new_game(state: dict, player: str, now: float, rng: random.Random | None = N
     n, err = rules.requested_length(length)
     if err:
         return {"status": "rejected", "message": err, "renders": []}
-    return _start(state, player, now, rng, secret, prefix="New game!", length=n)
+    return _start(state, player, now, rng, secret, prefix=prefix, length=n)
 
 
 def _start(state, player, now, rng, secret, prefix, length: int | None = None) -> dict:
@@ -246,11 +247,11 @@ HELP_HINT = "Type help for commands."
 
 HELP_TEXT = (
     "In a shared room you get one guess per turn, then the turn passes: any word up to the board's length is a clue, a full-length word is your call. In a solo game guess as often as you like.\n"
-    "new game 5 — start a solo game (3–10 letters)\n"
-    "start 5 — or play a word once a friend joins; start 5 fast (or type fast in the lobby) for 2-min turns\n"
-    "invite @handle · join CODE · invites — invite, join, or list invites\n"
-    "board · guide · vote cancel / cancel · report a problem · help\n"
-    "Type help, ?, or commands any time — it never uses a turn."
+    "new game 5: start a solo game (3–10 letters)\n"
+    "start 5: or play a word once a friend joins (1-min turns)\n"
+    "invite @handle · join CODE · invites: invite, join, or list invites\n"
+    "board · banter off / banter on · dark mode · guide · vote cancel / cancel · report a problem · help\n"
+    "Type help, ?, or commands any time, it never uses a turn."
 )
 
 

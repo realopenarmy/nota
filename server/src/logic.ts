@@ -521,3 +521,88 @@ export function popDueInviteRetries(
   }
   return { due, next };
 }
+
+/** Automatic one-shot retry delay for failed game_started / your_turn webhooks (~25 s). */
+export const HOOK_RETRY_DELAY_MS = 25_000;
+export const RETRYABLE_HOOK_TYPES: ReadonlySet<string> = new Set(["game_started", "your_turn"]);
+
+/** Strictly anonymous server-side friction and health counters (no PII, room codes, handles, or chat text). */
+export const STAT_KEYS = [
+  "games_started",
+  "games_won",
+  "games_canceled",
+  "rooms_abandoned_lobby",
+  "turn_timeouts",
+  "webhook_ok",
+  "webhook_failed",
+  "webhook_retried_ok",
+  "webhook_retried_failed",
+] as const;
+
+export type StatKey = typeof STAT_KEYS[number];
+export type StatCounts = Record<StatKey, number>;
+
+export interface StatsStore {
+  all_time: StatCounts;
+  days: Record<string, StatCounts>;
+}
+
+export function emptyStats(): StatCounts {
+  return {
+    games_started: 0,
+    games_won: 0,
+    games_canceled: 0,
+    rooms_abandoned_lobby: 0,
+    turn_timeouts: 0,
+    webhook_ok: 0,
+    webhook_failed: 0,
+    webhook_retried_ok: 0,
+    webhook_retried_failed: 0,
+  };
+}
+
+export function utcDayKey(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+export function applyStatIncrements(store: StatsStore | null | undefined, increments: Partial<StatCounts>, nowMs: number): StatsStore {
+  const allTime: StatCounts = { ...emptyStats(), ...(store?.all_time ?? {}) };
+  const days: Record<string, StatCounts> = {};
+  const cutoff = utcDayKey(nowMs - 30 * 24 * 3600_000);
+  for (const [d, counts] of Object.entries(store?.days ?? {})) {
+    if (d >= cutoff) days[d] = { ...emptyStats(), ...counts };
+  }
+  const day = utcDayKey(nowMs);
+  const dayCounts = (days[day] ??= emptyStats());
+  for (const k of STAT_KEYS) {
+    const n = increments[k];
+    if (typeof n === "number" && Number.isFinite(n) && n > 0) {
+      const add = Math.floor(n);
+      allTime[k] += add;
+      dayCounts[k] += add;
+    }
+  }
+  return { all_time: allTime, days };
+}
+
+export function summarizeStats(store: StatsStore | null | undefined, nowMs: number): {
+  ok: true;
+  today_utc: string;
+  today: StatCounts;
+  last_7_days: StatCounts;
+  days: Record<string, StatCounts>;
+  all_time: StatCounts;
+} {
+  const allTime: StatCounts = { ...emptyStats(), ...(store?.all_time ?? {}) };
+  const todayKey = utcDayKey(nowMs);
+  const last7: StatCounts = emptyStats();
+  const daysOut: Record<string, StatCounts> = {};
+  for (let i = 6; i >= 0; i--) {
+    const d = utcDayKey(nowMs - i * 24 * 3600_000);
+    const c: StatCounts = { ...emptyStats(), ...(store?.days?.[d] ?? {}) };
+    daysOut[d] = c;
+    for (const k of STAT_KEYS) last7[k] += c[k];
+  }
+  const today: StatCounts = { ...emptyStats(), ...(store?.days?.[todayKey] ?? {}) };
+  return { ok: true, today_utc: todayKey, today, last_7_days: last7, days: daysOut, all_time: allTime };
+}

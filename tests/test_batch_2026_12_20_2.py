@@ -84,7 +84,7 @@ def test_start_game_outside_a_room_starts_a_solo_game(text, length):
     assert r["status"] == "started", r
     if length:
         assert r["length"] == length
-    assert r["message"].startswith("New game!")
+    assert r["message"].startswith("No shared room open, so I started a solo game. Type new shared game to play with friends.")
 
 
 def test_start_game_outside_a_room_matches_new_game():

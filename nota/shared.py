@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .paths import HOME, state_dir
-from .store import chat_key, write_atomic
+from .store import chat_banter, chat_key, write_atomic
 
 DEFAULT_SERVER = "https://nota-server.openarmyqa.workers.dev"
 TIMEOUT_S = 6.0
@@ -781,8 +781,10 @@ def _turn_line(st: dict) -> str:
     return f"{t['player']}'s turn ({_left(st)})."
 
 
-def _row_note_line(st: dict) -> str:
+def _row_note_line(st: dict, banter: bool = True) -> str:
     """If the latest row on the board carries a chat note from another player, return 'player: note' (no quotes)."""
+    if not banter:
+        return ""
     rows = st.get("rows") or []
     if not rows:
         return ""
@@ -797,9 +799,9 @@ def _row_note_line(st: dict) -> str:
 BANTER_HINT = "Add banter after your guess, like PLANT beat that."
 
 
-def _with_banter_hint(st: dict, msg: str) -> str:
+def _with_banter_hint(st: dict, msg: str, banter: bool = True) -> str:
     """Round 1 of a shared room only: tell players how in-game table talk works (never on round 2+)."""
-    if st.get("round") != 1:
+    if not banter or st.get("round") != 1:
         return msg
     return f"{msg}\n{BANTER_HINT}" if msg else BANTER_HINT
 
@@ -832,10 +834,10 @@ def _fingerprint(st: dict) -> str:
             f"{t.get('seq')}|{t.get('player')}|{last.get('status')}|{last.get('word')}")
 
 
-def _catch_up_message(st: dict) -> str:
+def _catch_up_message(st: dict, banter: bool = True) -> str:
     """Text above a catch-up board. Active rounds are board-first: only the latest banter line (or nothing)."""
     if st.get("status") == "active":
-        return _row_note_line(st)
+        return _row_note_line(st, banter=banter)
     if st.get("status") == "over":
         return _over_text(st)
     return _status_text(st)
@@ -998,7 +1000,7 @@ def with_catch_up(chat: str, res: dict) -> dict:
         return res
     _backfill_chat(chat)
     status = res.get("status")
-    if status in ("error", "rate_limited", "left", "room_closed", "help", "rules", "disambiguate", "guide", "scores"):
+    if status in ("error", "rate_limited", "left", "room_closed", "help", "rules", "disambiguate", "guide", "scores", "banter_set", "theme_set"):
         return res
     fp = res.get("fingerprint")
     if fp and _shown(chat) == fp:
@@ -1018,7 +1020,7 @@ def with_catch_up(chat: str, res: dict) -> dict:
     fp = _fingerprint(st)
     if _shown(chat) == fp:
         return res
-    caught = _state_res("catch_up", st, _catch_up_message(st))
+    caught = _state_res("catch_up", st, _catch_up_message(st, banter=chat_banter(chat)))
     if status in ("ignored", None) or not (res.get("message") or "").strip():
         _save_shown(chat, fp)
         return caught
@@ -1412,7 +1414,7 @@ def start(chat: str, spec: int | str | None = None) -> dict:
         return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
     mins = int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']
     msg = (f"{st['code']} · round {st['round']} · {st['length']} letters · {mins} min turns. {_turn_line(st)}")
-    return _state_res("started", st, _with_banter_hint(st, msg))
+    return _state_res("started", st, _with_banter_hint(st, msg, banter=chat_banter(chat)))
 
 
 def set_family(chat: str, on: bool) -> dict:
@@ -1498,7 +1500,7 @@ def guess(chat: str, word: str, bare: bool = False, note: str | None = None) -> 
             return _state_res("won", st, _over_text(st))
         if s == "wrong_call" and body.get("kind") == "probe":
             s = "probed"
-        return _state_res(s, st, _with_banter_hint(st, ""))
+        return _state_res(s, st, _with_banter_hint(st, "", banter=chat_banter(chat)))
     if s == "won":
         return _state_res("won", st, _over_text(st))
     if s == "wrong_call" and body.get("kind") == "probe":  # a clue word: it used the turn too
@@ -1861,6 +1863,36 @@ def mark_invite_shown(invite_id: str) -> None:
     _report_invites_shown(d, [key])
 
 
+def pending_invite_reminder(chat: str) -> str | None:
+    """If this player has an unopened pending invite waiting, return a one-line reminder once per invite ID."""
+    d = load_handle()
+    if not d:
+        return None
+    try:
+        _, inv = _my_invites()
+    except ServerError:
+        return None
+    if not inv:
+        return None
+    cur = current_room(chat)
+    shown = set(d.get("shown") or [])
+    reminded = set(d.get("reminded") or [])
+    unseen = [x for x in inv if x.get("id") and x.get("room") != cur
+              and x["id"] not in shown and x["id"] not in reminded]
+    if not unseen:
+        return None
+    rec = d.setdefault("reminded", [])
+    for x in unseen:
+        key = str(x["id"])[:80]
+        if key not in rec:
+            rec.append(key)
+    del rec[:-SEEN_EVENTS]
+    _save_handle(d)
+    if len(unseen) == 1:
+        return "You have a room invite waiting: type invites to see it."
+    return "You have room invites waiting: type invites to see them."
+
+
 def mark_listed_invites_shown(ids: list[str]) -> None:
     """Typing invites listed these pending invites: treat them as shown (locally and on the server)."""
     d = load_handle()
@@ -2000,6 +2032,7 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
     turn = st.get("turn") or {}
     active = st["status"] == "active"
     fp = _fingerprint(st)
+    banter = chat_banter(chat)
     if t == "your_turn":
         skip = f"{ev['after_skip']} ran out of time." if ev.get("after_skip") else ""
         if _shown(chat) == fp:
@@ -2010,17 +2043,17 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
             _save_shown(chat, fp)
             if st.get("status") == "over":
                 return _state_res("catch_up", st, _over_text(st))
-            return _state_res("catch_up", st, skip or _row_note_line(st))
+            return _state_res("catch_up", st, skip or _row_note_line(st, banter=banter))
         _save_shown(chat, fp)
-        msg = skip or _row_note_line(st)
+        msg = skip or _row_note_line(st, banter=banter)
         if not msg and len(st.get("rows") or []) <= 1:  # first look at this round's board, no banter yet
-            msg = _with_banter_hint(st, msg)
+            msg = _with_banter_hint(st, msg, banter=banter)
         return _state_res("your_turn", st, msg)
     if t == "board_updated":
         if not active or _shown(chat) == fp:
             return _res("ignored", "", stale=True)
         _save_shown(chat, fp)
-        msg = _row_note_line(st)
+        msg = _row_note_line(st, banter=banter)
         if turn.get("you"):
             return _state_res("your_turn", st, msg)
         return _state_res("board_updated", st, msg)
@@ -2038,8 +2071,8 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
     if t == "game_over":
         if st["status"] != "over":
             return _res("ignored", "", stale=True)
-        note_line = _row_note_line(st)
-        if not note_line:
+        note_line = _row_note_line(st, banter=banter)
+        if not note_line and banter:
             last = st.get("last") or {}
             lnote = (last.get("note") or "").strip()
             lw = last.get("winner") or ""
@@ -2069,13 +2102,13 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
             return _res("ignored", "", stale=True)
         _save_shown(chat, fp)
         if st.get("rows"):
-            note_line = _row_note_line(st)
-            if note_line:  # they already know how table talk works: just the banter above the board
-                return _state_res("game_started", st, note_line)
+            note_line = _row_note_line(st, banter=banter)
+            if note_line:  # keep word length visible even when the host attached banter
+                return _state_res("game_started", st, f"{st['length']} letters · {note_line}")
             msg = f"{st['code']} · round {st['round']} · {st['length']} letters."
-            return _state_res("game_started", st, _with_banter_hint(st, msg))
+            return _state_res("game_started", st, _with_banter_hint(st, msg, banter=banter))
         mins = int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']
-        return _state_res("game_started", st, _with_banter_hint(st, f"{st['code']} is on · {st['length']} letters · {mins} min turns."))
+        return _state_res("game_started", st, _with_banter_hint(st, f"{st['code']} is on · {st['length']} letters · {mins} min turns.", banter=banter))
     if t == "player_joined":
         host = f" {_start_hint(st)}" if st["status"] != "active" and len(st.get("players") or []) >= 2 else ""
         return _res("player_joined", f"{ev.get('joined', 'A player')} joined {st['code']}. {_lobby_text(st)}{host}")

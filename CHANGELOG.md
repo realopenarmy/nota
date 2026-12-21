@@ -2,6 +2,18 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## Unreleased
+
+Per-player `banter off` / `banter on`, smarter mid-round command prompts, automatic one-shot retries for failed game-start and turn alerts, bolder word-length headers, clearer solo `start game` wording, and anonymous server-health counters.
+
+- **Per-player `banter off` / `banter on` (client).** Stored per chat just like dark mode, on by default. Supports `banter off`, `banter on`, `turn off banter`, `turn on banter`, `turn banter off`, `turn banter on`, `disable banter`, `enable banter`, `no banter`, `mute banter`, and `unmute banter`. When banter is off, incoming banter lines and the round-1 banter hint are hidden, and multi-word chat replies are ignored instead of being played as guesses (single words and `guess WORD` still work normally).
+- **Skip pointless "Guess WORD" prompts (client).** For `leave`, `board`, `rules`, `help`, `scores`, `cancel`, `close`, and `invite` in both solo and shared rounds, Nota checks the active board first. If the word was already tried or is longer than the board, safe commands (`board`, `rules`, `help`, `scores`, `invite`) run directly and destructive ones (`leave`, `cancel`, `close`) show a clean 2-button confirmation without offering an invalid guess.
+- **Retry failed game-start and turn webhooks + pending-invite reminder (server + client).** When a `game_started` or `your_turn` webhook POST fails (non-2xx, network error, or timeout), the server schedules one automatic retry ~25 s later via Durable Object alarm, preserving the original idempotency key (never retrying on 2xx). On the client, if an unopened pending invite is waiting, Nota appends a concise one-line reminder under the player's next reply at most once per invite ID.
+- **Word-length clarity (client).** The `N LETTERS` header on rendered boards is noticeably bolder and larger on mobile in both light and dark themes, and round-start alerts with host banter keep the word length visible (`10 letters · @host: note`). Turn timers remain 1 minute unchanged.
+- **Clearer solo-start wording (client).** Typing `start game` or `start game N` outside a shared room now opens with "No shared room open, so I started a solo game. Type new shared game to play with friends." while `new game` keeps "New game! ...".
+- **Anonymous server friction counters (server).** Added strictly anonymous per-UTC-day and all-time counters (`games_started`, `games_won`, `games_canceled`, `rooms_abandoned_lobby`, `turn_timeouts`, `webhook_ok`, `webhook_failed`, `webhook_retried_ok`, `webhook_retried_failed`) with zero PII, exposed read-only at `GET /admin/stats` protected by `ADMIN_KEY`.
+- **Tests and docs.** Added `tests/test_batch_2026_12_21.py` and `server/test/retry-stats.test.ts`; cleaned up legacy em dashes in `nota/game.py`; updated `GUIDE.md`, `PLAYBOOK.md`, `README.md`, `CHANGELOG.md`, and `Nota-How-to-Play.pdf`.
+
 ## 2026-12-20.2 (Dec 20, 2026)
 
 Clearer solo replies for `start game`, `leave` and `invite`, and a one-time note in chat when a new Nota version is out.

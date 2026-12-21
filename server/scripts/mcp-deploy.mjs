@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
 const i = process.argv.indexOf("--test-key-file");
 const testKey = i > 0 ? readFileSync(process.argv[i + 1], "utf8").trim() : null;
+const j = process.argv.indexOf("--admin-key-file");
+const adminKey = j > 0 ? readFileSync(process.argv[j + 1], "utf8").trim() : null;
 const js = readFileSync(join(here, "dist", "worker.js"));
 const b64 = gzipSync(js, { level: 9 }).toString("base64");
 const bindings = [
@@ -17,6 +19,7 @@ const bindings = [
   { type: "ratelimit", name: "IP_LIMIT", namespace_id: "4101", simple: { limit: 20, period: 60 } },
 ];
 if (testKey) bindings.push({ type: "secret_text", name: "TEST_KEY", text: testKey });
+if (adminKey) bindings.push({ type: "secret_text", name: "ADMIN_KEY", text: adminKey });
 const metadata = {
   main_module: "worker.js",
   compatibility_date: "2026-11-01",

@@ -50,3 +50,9 @@ def write_atomic(path: Path, data: dict) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def chat_banter(chat: str) -> bool:
+    """Whether in-game banter is enabled for this chat (on by default)."""
+    with locked_chat(chat) as st:
+        return st.get("banter") is not False

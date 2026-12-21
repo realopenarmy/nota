@@ -406,7 +406,7 @@ def test_game_started_after_a_first_word_has_the_hint_but_banter_stays_clean(fak
     assert HINT in r["message"]
     set_state(fake, state(you="@cy", rows=[row("@ana", "CRANE", note="go go")], turn=turn("@ben", False, 3)))
     r = shared.event("main", ev("game_started"))
-    assert r["message"] == "@ana: go go"
+    assert r["message"] == "5 letters · @ana: go go"
 
 
 def test_first_turn_player_gets_the_hint_on_your_turn_round_1(fake):

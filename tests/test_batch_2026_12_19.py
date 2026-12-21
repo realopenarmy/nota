@@ -180,12 +180,12 @@ def test_soft_bare_words_are_guesses_mid_round_when_they_fit_board(word):
     ("leave", "Leave the room", "leave room"),
     ("cancel", "Vote to cancel", "vote cancel"),
 ])
-def test_six_mid_round_commands_disambiguate_even_on_3_letter_board(fake, cmd_word, expected_label2, expected_val2):
-    # Shared 3-letter round: even 5/6-letter words like leave/scores/cancel MUST ask with 2 buttons!
-    st3 = state(length=3)
-    join_room(fake, chat="dis3", st=st3)
-    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st3})
-    r = cli.say(cmd_word, "dis3", "@ana")
+def test_six_mid_round_commands_disambiguate_when_word_fits_board(fake, cmd_word, expected_label2, expected_val2):
+    # Shared 6-letter round: all 6 command words (lengths 4..6) fit and haven't been tried, so ask with 2 buttons
+    st6 = state(length=6)
+    join_room(fake, chat="dis6", st=st6)
+    fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st6})
+    r = cli.say(cmd_word, "dis6", "@ana")
     assert r["status"] == "disambiguate", (cmd_word, r)
     assert len(r["buttons"]) == 2
     assert r["buttons"][0] == {"label": f"Guess {cmd_word.upper()}", "value": f"guess {cmd_word}"}
@@ -193,8 +193,8 @@ def test_six_mid_round_commands_disambiguate_even_on_3_letter_board(fake, cmd_wo
 
     # Tapping the second button executes directly without re-asking
     fake.replies["leave"] = (200, {"ok": True, "status": "left"})
-    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2, "players": 3, "already": False, "state": st3})
-    r2 = cli.say(expected_val2, "dis3", "@ana")
+    fake.replies["vote"] = (200, {"ok": True, "status": "vote_recorded", "votes": 1, "needed": 2, "players": 3, "already": False, "state": st6})
+    r2 = cli.say(expected_val2, "dis6", "@ana")
     assert r2["status"] != "disambiguate", (expected_val2, r2)
 
 

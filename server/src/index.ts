@@ -41,6 +41,22 @@ function isTest(req: Request, env: Env): boolean {
   return !!env.TEST_KEY && !!k && k === env.TEST_KEY;
 }
 
+function eqSecret(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function isAdmin(req: Request, env: Env): boolean {
+  if (!env.ADMIN_KEY) return false;
+  const auth = req.headers.get("authorization") ?? "";
+  const bearer = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+  const hdr = req.headers.get("x-nota-admin-key") ?? "";
+  const k = hdr || bearer;
+  return !!k && eqSecret(k, env.ADMIN_KEY);
+}
+
 // Room-code guessing: codes are 4 chars from a 22-char alphabet (234,256 codes). Joins were limited to 20 a
 // minute per IP, but every other room action (state, guess, leave...) also answers 404 `no_room` for a code
 // that doesn't exist, which tells a guesser the same thing, and those weren't limited at all. Now each `no_room`
@@ -88,6 +104,11 @@ export default {
     const parts = url.pathname.split("/").filter(Boolean);
     if (req.method === "GET" && (parts.length === 0 || parts[0] === "health")) {
       return json({ ok: true, name: "nota-server", version: VERSION });
+    }
+    if (req.method === "GET" && parts.length === 2 && parts[0] === "admin" && parts[1] === "stats") {
+      if (!isAdmin(req, env)) return json({ ok: false, status: "unauthorized", message: "Unauthorized." }, 401);
+      const stats = await (env.ROOMS.getByName("#stats") as unknown as Room).statsRead();
+      return json(stats);
     }
     if (req.method !== "POST" || (parts[0] !== "rooms" && parts[0] !== "handles")) {
       return json({ ok: false, status: "not_found", message: "Not found." }, 404);
