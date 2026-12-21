@@ -267,7 +267,7 @@ def test_invite_commands_are_unchanged(fake):
 # ---------- 4. in-chat update notice ----------
 
 T0 = 1_800_000_000.0
-LINE = "Update available (2026-12-20.2). Type update Nota to get it."
+LINE = "Update available (2026-12-20.3). Type update Nota to get it."
 
 
 @pytest.fixture
@@ -283,7 +283,7 @@ def remote(monkeypatch):
     def set_remote(value):
         monkeypatch.delenv("NOTA_UPDATE_CHECK", raising=False)
         monkeypatch.setenv("NOTA_UPDATE_VERSION", value)
-    set_remote("2026-12-20.2")
+    set_remote("2026-12-20.3")
     return type("R", (), {"set": staticmethod(set_remote), "calls": calls})
 
 
@@ -307,7 +307,7 @@ def test_version_compare():
 def test_newer_version_is_mentioned_once_when_a_game_starts(remote):
     r = say("new game 5", now=T0)
     assert r["status"] == "started" and r["message"].endswith("\n" + LINE)
-    assert r["update_available"] == "2026-12-20.2"
+    assert r["update_available"] == "2026-12-20.3"
     say("vote cancel", now=T0 + 10)
     r2 = say("new game 5", now=T0 + 20)
     assert "Update available" not in r2["message"]  # never nag again for the same version
@@ -353,7 +353,7 @@ def test_offline_fails_silently_and_waits_6_hours(remote):
     remote.set("offline")
     r = say("new game 5", now=T0)
     assert r["status"] == "started" and "Update available" not in r["message"]
-    remote.set("2026-12-20.2")
+    remote.set("2026-12-20.3")
     say("vote cancel", now=T0 + 60)
     assert "Update available" not in say("new game 5", now=T0 + 120)["message"]
     assert len(remote.calls) == 1  # within 6 hours: no new check
@@ -371,7 +371,7 @@ def test_cooldown_uses_the_cached_remote_version(remote):
 def test_notice_is_per_chat(remote):
     assert LINE in say("new game 5", chat="a", now=T0)["message"]
     assert LINE in say("new game 5", chat="b", now=T0 + 1)["message"]
-    assert cache()["notified"][chat_key("a")] == "2026-12-20.2"
+    assert cache()["notified"][chat_key("a")] == "2026-12-20.3"
 
 
 def test_shared_join_and_start_get_the_notice(remote, fake):

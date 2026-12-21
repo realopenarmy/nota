@@ -2,7 +2,7 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
-## Unreleased
+## 2026-12-20.2 (Dec 20, 2026)
 
 Clearer solo replies for `start game`, `leave` and `invite`, and a one-time note in chat when a new Nota version is out.
 
