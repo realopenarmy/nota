@@ -414,7 +414,7 @@ export function webhookLogLine(opts: {
   return `nota webhook type=${type} room=${room} status=${opts.status} durationMs=${ms} ok=${opts.ok}`;
 }
 
-/** Wait for `p` to settle, or `waitMs` to elapse — without cancelling `p`. */
+/** Wait for `p` to settle, or `waitMs` to elapse, without cancelling `p`. */
 export async function firstSettledOrWait<T>(
   p: Promise<T>,
   waitMs: number,

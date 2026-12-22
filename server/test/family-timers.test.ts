@@ -85,7 +85,7 @@ test("family mode: a blocked word is rejected without using the turn; other word
   for (const w of ["prick", "DICKS", "pussy"]) {
     const r = await room.guess(tokens.ana, w);
     assert.equal(r.body.status, "rejected", w);
-    assert.equal(r.body.message, "Keep it family-friendly\u2014try another word.");
+    assert.equal(r.body.message, "Keep it family-friendly, try another word.");
     assert.equal(r.body.state.turn.player, "ana");
     assert.equal(r.body.state.rows.length, 0);
   }

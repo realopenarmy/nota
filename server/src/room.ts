@@ -672,7 +672,7 @@ export class Room extends DurableObject<Env> {
     if (bad) { await this.touch(); return this.ok(me, "rejected", { message: bad }); }
     if (r.familyFriendly && familyBlocked(word)) {
       await this.touch();
-      return this.ok(me, "rejected", { message: "Keep it family-friendly—try another word." });
+      return this.ok(me, "rejected", { message: "Keep it family-friendly, try another word." });
     }
     const now = Date.now();
     this.takeSecret(secret);
@@ -687,7 +687,7 @@ export class Room extends DurableObject<Env> {
     if (bad) { await this.touch(); return this.ok(me, "rejected", { message: bad }); }
     if (r.familyFriendly && familyBlocked(word)) {
       await this.touch();
-      return this.ok(me, "rejected", { message: "Keep it family-friendly—try another word." });
+      return this.ok(me, "rejected", { message: "Keep it family-friendly, try another word." });
     }
     const [a, b] = clue(g.secret, word);
     const dup = g.rows.find((x) => x.word === word);
@@ -860,7 +860,7 @@ export class Room extends DurableObject<Env> {
       const res = await (this.env.ROOMS.getByName(`@${h}`) as unknown as Room).handleAddInvite(inv);
       const event = { v: 1, type: "invited", handle: h, ...inv };
       // Quick 2xx check for "sent"; if it is still running after INVITE_REPLY_WAIT_MS, say queued
-      // but leave the same fetch going (do not abort — that would cancel the routine).
+      // but leave the same fetch going (do not abort, that would cancel the routine).
       // `status` stays sent/queued/busy/not_set_up for old clients; `wake` says why a stored invite is queued.
       const wake: WakeResult | null = !res.stored ? null : res.hook ? await this.deliverInvite(h, res.hook, event, res.broken) : "no_hook";
       const status = inviteResultStatus({ registered: res.registered, stored: res.stored, delivered: wake === "ok" });

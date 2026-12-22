@@ -2,6 +2,21 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-21.1 (Dec 21, 2026)
+
+Clearer stop, quit and leave options mid-round, a banter hint shown only once, a short reply when banter is off, 86 more everyday words, and quieter timeout and round-end messages.
+
+- **Banter hint once per player (client).** Each player sees "Add banter after your guess, like PLANT beat that." at most once: the host when round 1 opens, every other player on their first YOUR TURN board, and never on the `game_started` message (which used to repeat it for player 2). A player who has typed `banter on` or `banter off` never sees it.
+- **Stop, quit and leave mid-round (client).** `stop the game`, `stop game`, `end game`, `end the game`, `quit game`, `quit the game`, `cancel game` and `cancel the game` count as `vote cancel` on or off turn and are never played as guesses; the room stays open. Between rounds they say no round is running, and in a solo game they ask "End this solo round and reveal the word?" first. During a round, bare `stop` or `quit` asks "Did you mean to guess STOP, or cancel this round?" with **Guess STOP** and **Vote to cancel** when the word fits and is untried, otherwise votes to cancel. Bare `leave` mid-round now offers **End this round (stay in room)** (your vote to cancel, you stay in the room) alongside **Leave the room**, plus **Guess LEAVE** only when LEAVE fits the board and hasn't been tried.
+- **`banter off` reply (client).** With banter off, a multi-word message during an active shared round now gets "Banter is off. Send one word to guess, or type banter on." instead of going silent or resending the board. Single words, `guess WORD` and commands still work.
+- **Everyday words (client and server word list).** Added 86 everyday words, including `ramen`, `boba`, `matcha`, `gyoza`, `emoji`, `meme`, `podcast`, `selfie`, `wifi`, `app`, `online`, `email`, `inbox`, `screenshot` and `login`, to the allowed guess dictionary (`data/words_extra.txt`, merged into `data/words_valid.txt`). They are never secret words. The server bundles the word list, so it is redeployed with this release.
+- **Everyone else left (client).** When a round ends because everyone else left, Nota no longer asks "Another round?". The remaining player sees "Everyone else left. The word was MODEM. Invite @handle to play here, or leave." with **Play solo** and **Leave room** buttons.
+- **Timeout then "Not your turn" (client).** For 10 seconds after a timeout notice in the same room and round, a "Not your turn" reply is suppressed, so the two messages no longer stack.
+- **Update note timing (client).** The passive "Update available" note now appears only after a solo start or a round end, never while opening a room, inviting or joining.
+- **Quiet turn skips (client).** Only the player whose turn ran out gets the timeout message. If the skip makes it your turn, you just get the board with the YOUR TURN badge, and other waiting players hear nothing.
+- **Copy cleanup (server).** The family-friendly rejection now reads "Keep it family-friendly, try another word." with a comma, and the remaining em dashes in server comments are gone.
+- **Tests and docs.** Added `tests/test_batch_2026_12_21_2.py` and `server/test/words.test.ts`; updated `GUIDE.md`, `PLAYBOOK.md`, `README.md`, `CHANGELOG.md` and `Nota-How-to-Play.pdf`.
+
 ## 2026-12-20.3 (Dec 20, 2026)
 
 Per-player `banter off` / `banter on`, smarter mid-round command prompts, automatic one-shot retries for failed game-start and turn alerts, bolder word-length headers, clearer solo `start game` wording, and anonymous server-health counters.
