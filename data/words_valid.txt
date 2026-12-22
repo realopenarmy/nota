@@ -2022,6 +2022,7 @@ adulterously
 adultery
 adulthood
 adulthoods
+adulting
 adultlike
 adultly
 adultness
@@ -7152,6 +7153,7 @@ apotheosizes
 apotheosizing
 apotropaic
 apotropaically
+app
 appal
 appall
 appalled
@@ -7454,6 +7456,7 @@ approximating
 approximation
 approximations
 approximative
+apps
 appulse
 appulses
 appurtenance
@@ -13765,6 +13768,8 @@ bestializing
 bestially
 bestiaries
 bestiary
+bestie
+besties
 besting
 bestir
 bestirred
@@ -15692,6 +15697,12 @@ blockish
 blocks
 blocky
 blocs
+blog
+blogged
+blogger
+bloggers
+blogging
+blogs
 bloke
 blokes
 blond
@@ -16132,6 +16143,7 @@ boatswains
 boatyard
 boatyards
 bob
+boba
 bobbed
 bobber
 bobberies
@@ -46133,6 +46145,8 @@ eanlings
 ear
 earache
 earaches
+earbud
+earbuds
 eardrop
 eardrops
 eardrum
@@ -46339,6 +46353,8 @@ ebonizes
 ebonizing
 ebons
 ebony
+ebook
+ebooks
 ebullience
 ebulliences
 ebulliencies
@@ -47637,6 +47653,8 @@ emaciates
 emaciating
 emaciation
 emaciations
+email
+emails
 emalangeni
 emanate
 emanated
@@ -48037,6 +48055,8 @@ emmet
 emmets
 emodin
 emodins
+emoji
+emojis
 emollient
 emollients
 emolument
@@ -55707,6 +55727,7 @@ firethorn
 firethorns
 firetrap
 firetraps
+firewall
 firewater
 firewaters
 fireweed
@@ -58786,6 +58807,7 @@ freethinker
 freethinkers
 freethinking
 freethinkings
+freeware
 freeway
 freeways
 freewheel
@@ -65460,6 +65482,7 @@ gynogenesis
 gynogenetic
 gynophore
 gynophores
+gyoza
 gyp
 gyplure
 gyplures
@@ -66358,6 +66381,7 @@ hangout
 hangouts
 hangover
 hangovers
+hangry
 hangs
 hangtag
 hangtags
@@ -66774,6 +66798,8 @@ hashheads
 hashing
 hashish
 hashishes
+hashtag
+hashtags
 haslet
 haslets
 hasp
@@ -67206,6 +67232,7 @@ healers
 healing
 heals
 health
+healthcare
 healthful
 healthfully
 healthfulness
@@ -69415,6 +69442,7 @@ homeothermy
 homeotic
 homeowner
 homeowners
+homepage
 homeport
 homeported
 homeporting
@@ -73667,6 +73695,7 @@ inbound
 inbounded
 inbounding
 inbounds
+inbox
 inbreathe
 inbreathed
 inbreathes
@@ -77021,6 +77050,7 @@ interned
 internee
 internees
 internes
+internet
 interneuron
 interneuronal
 interneurons
@@ -77505,6 +77535,7 @@ intramuscular
 intramuscularly
 intranasal
 intranasally
+intranet
 intransigeance
 intransigeances
 intransigeant
@@ -85737,6 +85768,7 @@ logics
 logier
 logiest
 logily
+login
 loginess
 loginesses
 logion
@@ -88020,6 +88052,7 @@ manful
 manfully
 manfulness
 manfulnesses
+manga
 mangabey
 mangabeys
 mangabies
@@ -88946,6 +88979,7 @@ matador
 matadors
 matambala
 match
+matcha
 matchable
 matchboard
 matchboards
@@ -89936,9 +89970,11 @@ membraned
 membranes
 membranous
 membranously
+meme
 memento
 mementoes
 mementos
+memes
 memo
 memoir
 memoirist
@@ -90524,6 +90560,7 @@ metacercaria
 metacercariae
 metacercarial
 metachromatic
+metadata
 metaethical
 metaethics
 metafiction
@@ -97946,6 +97983,7 @@ nevi
 nevoid
 nevus
 new
+newbie
 newborn
 newborns
 newcomer
@@ -101839,6 +101877,7 @@ offishly
 offishness
 offishnesses
 offkey
+offline
 offload
 offloaded
 offloading
@@ -102251,6 +102290,8 @@ onerousnesses
 onery
 ones
 oneself
+onesie
+onesies
 onetime
 ongoing
 ongoingness
@@ -102261,6 +102302,7 @@ onionskin
 onionskins
 oniony
 onium
+online
 onlooker
 onlookers
 onlooking
@@ -107107,6 +107149,7 @@ painstaking
 painstakingly
 painstakings
 paint
+paintball
 paintbrush
 paintbrushes
 painted
@@ -114192,6 +114235,8 @@ plugged
 plugger
 pluggers
 plugging
+plugin
+plugins
 plugless
 plugola
 plugolas
@@ -114423,6 +114468,8 @@ podagra
 podagral
 podagras
 podagric
+podcast
+podcasts
 podded
 podding
 podesta
@@ -122813,6 +122860,7 @@ ramee
 ramees
 ramekin
 ramekins
+ramen
 ramenta
 ramentum
 ramequin
@@ -128004,6 +128052,10 @@ repossession
 repossessions
 repossessor
 repossessors
+repost
+reposted
+reposting
+reposts
 repot
 repots
 repotted
@@ -130780,6 +130832,8 @@ ringtail
 ringtails
 ringtaw
 ringtaws
+ringtone
+ringtones
 ringtoss
 ringtosses
 ringworm
@@ -135012,6 +135066,7 @@ screenlands
 screenplay
 screenplays
 screens
+screenshot
 screenwriter
 screenwriters
 screes
@@ -136077,6 +136132,8 @@ selfheal
 selfheals
 selfhood
 selfhoods
+selfie
+selfies
 selfing
 selfish
 selfishly
@@ -140384,6 +140441,7 @@ slide
 slider
 sliders
 slides
+slideshow
 slideway
 slideways
 sliding
@@ -142913,6 +142971,7 @@ spalling
 spalls
 spalpeen
 spalpeens
+spam
 span
 spanakopita
 spanakopitas
@@ -144519,6 +144578,7 @@ spyglasses
 spying
 spymaster
 spymasters
+spyware
 squab
 squabbier
 squabbiest
@@ -152670,6 +152730,7 @@ technicians
 technics
 technique
 techniques
+techno
 technobabble
 technobabbles
 technocracies
@@ -153870,8 +153931,10 @@ text
 textbook
 textbookish
 textbooks
+texted
 textile
 textiles
+texting
 textless
 texts
 textual
@@ -156148,6 +156211,7 @@ tony
 too
 took
 tool
+toolbar
 toolbox
 toolboxes
 tooled
@@ -162262,6 +162326,9 @@ unfolding
 unfoldment
 unfoldments
 unfolds
+unfollow
+unfollowed
+unfollows
 unfond
 unforced
 unforeseeable
@@ -164780,6 +164847,10 @@ upturn
 upturned
 upturning
 upturns
+upvote
+upvoted
+upvotes
+upvoting
 upwaft
 upwafted
 upwafting
@@ -165046,6 +165117,7 @@ uselessly
 uselessness
 uselessnesses
 user
+username
 users
 uses
 usher
@@ -167450,6 +167522,10 @@ vizoring
 vizors
 vizsla
 vizslas
+vlog
+vlogger
+vloggers
+vlogs
 vocable
 vocables
 vocably
@@ -169070,6 +169146,8 @@ webbiest
 webbing
 webbings
 webby
+webcam
+webcast
 weber
 webers
 webfed
@@ -169077,7 +169155,11 @@ webfeet
 webfoot
 webless
 weblike
+webmaster
+webpage
 webs
+website
+websites
 webster
 websters
 webwork
@@ -170072,6 +170154,7 @@ wideout
 wideouts
 wider
 wides
+widescreen
 widespread
 widest
 widgeon
@@ -170121,6 +170204,7 @@ wifeliness
 wifelinesses
 wifely
 wifes
+wifi
 wifing
 wiftier
 wiftiest
@@ -170162,6 +170246,7 @@ wigwagging
 wigwags
 wigwam
 wigwams
+wiki
 wikiup
 wikiups
 wilco
@@ -171187,6 +171272,7 @@ worker
 workers
 workfare
 workfares
+workflow
 workfolk
 workfolks
 workforce

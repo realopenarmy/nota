@@ -1,4 +1,4 @@
-"""In-chat update notice: when the player starts, joins or finishes a game, mention a newer Nota once.
+"""In-chat update notice: when the player starts a solo game or a round ends, mention a newer Nota once.
 
 No background checks: maybe_notify only runs from a chat message the player typed. The remote VERSION is
 fetched at most once every 6 hours and cached in state/.update_check.json; any failure is silent.
@@ -20,10 +20,10 @@ CHECK_EVERY_S = 6 * 3600
 TIMEOUT_S = 2
 VERSION_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\.(\d+)$")
 
-# chat commands that start, join or open a game (a new game, a shared room, joining or starting a round)
-START_CMDS = frozenset({"new", "new_bare", "new_length", "shared_new", "shared_new_confirm", "shared_join",
-                        "join_invite", "join_invite_direct", "start", "start_direct", "leave_and_join",
-                        "leave_and_open", "shared_invite", "solo", "solo_bare", "rematch", "leave_play_solo"})
+# chat commands that can start a SOLO game. The notice never rides on opening, inviting or joining a room
+# (that flow must not be interrupted); a shared round only gets it when it ends.
+SOLO_START_CMDS = frozenset({"new", "new_bare", "start", "start_direct", "solo", "solo_bare", "rematch",
+                             "leave_play_solo"})
 # a round that just ended (won, cancelled, or a shared round that closed)
 END_STATUSES = frozenset({"won", "cancelled", "game_over", "room_closed"})
 
@@ -80,7 +80,10 @@ def _save(data: dict) -> None:
 def eligible(cmd: str, res: dict) -> bool:
     if res.get("duplicate") or res.get("status") in ("ignored", "error"):
         return False
-    return cmd in START_CMDS or res.get("status") in END_STATUSES
+    if res.get("status") in END_STATUSES:
+        return True
+    # a solo game just started: a new game has the "started" status and (unlike a shared round) no room
+    return cmd in SOLO_START_CMDS and res.get("status") == "started" and not res.get("room")
 
 
 def maybe_notify(chat: str, cmd: str, res: dict, now: float | None = None) -> dict:

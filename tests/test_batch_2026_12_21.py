@@ -115,7 +115,7 @@ def test_banter_off_ignores_multi_word_messages_but_allows_single_word_and_guess
     # With banter off: "Down for that" is ignored and does NOT burn a turn
     before = len([c for c in fake.calls if c[0].endswith("/guess")])
     r = cli.say("Down for that", "c-off", "@ana")
-    assert r["status"] == "ignored"
+    assert r["status"] == "banter_off" and r["message"] == "Banter is off. Send one word to guess, or type banter on."
     after = len([c for c in fake.calls if c[0].endswith("/guess")])
     assert after == before
 
@@ -215,8 +215,8 @@ def test_destructive_commands_skip_guess_button_when_already_tried_or_too_long(f
     r = cli.say("leave", "d-leave", "@ana")
     assert r["status"] == "disambiguate"
     assert all("Guess" not in b["label"] for b in r["buttons"])
-    assert r["buttons"][0]["value"] == "leave room"
-    assert r["buttons"][1]["value"] == "stay in room"
+    assert r["buttons"] == [{"label": "End this round (stay in room)", "value": "vote cancel"},
+                            {"label": "Leave the room", "value": "leave room"}]
 
     # Shared: CANCEL on 4-letter board -> clean Vote cancel / Keep playing confirm (no Guess CANCEL)
     st_cancel = state(length=4)

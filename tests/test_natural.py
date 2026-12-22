@@ -188,12 +188,15 @@ def test_leave_and_stay_buttons_under_did_you_mean_leave(fake):
     assert say("leave")["status"] == "left"
 
 
-def test_quit_during_an_active_round_is_still_a_guess(fake):
+def test_quit_during_an_active_round_asks_and_guess_quit_is_still_a_guess(fake):
     open_room(fake)
     room_state(fake, status="active", length=4)
     fake.replies["guess"] = (200, {"ok": True, "status": "wrong_call", "kind": "call", "word": "QUIT",
                                    "a": 1, "b": 0, "next": "Ben", "state": state(length=4)})
     r = say("quit")
+    assert r["status"] == "disambiguate" and r["buttons"][0]["value"] == "guess quit"
+    assert not any(p.endswith("/guess") for p, b in fake.calls)
+    r = say("guess quit")
     assert r["status"] != "did_you_mean_leave"
     assert any(p.endswith("/guess") and b.get("word") == "quit" for p, b in fake.calls)
 
@@ -207,9 +210,11 @@ def test_explicit_prefix_quit_between_rounds_goes_to_the_server(fake):
     assert "guess" in fake.actions()
 
 
-def test_quit_in_solo_play_is_still_a_word(fake):
+def test_quit_in_solo_play_asks_then_the_guess_button_still_plays_it(fake):
     cli.run("new", "main", "Ana", secret="QUIT")
     r = say("quit")
+    assert r["status"] == "disambiguate" and r["buttons"][0] == {"label": "Guess QUIT", "value": "guess quit"}
+    r = say("guess quit")
     assert r["status"] == "won" and r["word"] == "QUIT"
     assert fake.calls == []
 
@@ -388,7 +393,7 @@ def test_shared_winner_reply_carries_rematch_for_the_host(fake):
     room_state(fake, status="active", length=4)
     fake.replies["guess"] = (200, {"ok": True, "status": "won", "word": "QUIT", "a": 4, "b": 4,
                                    "state": state(**OVER)})
-    r = say("quit")
+    r = say("guess quit")
     assert r["status"] == "won"
     assert [b["label"] for b in r["buttons"]] == ["Rematch", "New length", "Not now"]
 

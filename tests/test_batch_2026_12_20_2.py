@@ -204,11 +204,11 @@ def test_bare_leave_inside_a_shared_round_still_asks_about_the_room(fake):
     join_room(fake)
     r = say("leave")
     assert r["status"] == "disambiguate"
-    assert r["message"] == "Did you mean to guess LEAVE, or leave the room?"
-    assert r["buttons"][1] == {"label": "Leave the room", "value": "leave room"}
+    assert r["message"] == "Did you mean to guess LEAVE, end this round, or leave the room?"
+    assert r["buttons"][2] == {"label": "Leave the room", "value": "leave room"}
 
 
-@pytest.mark.parametrize("text", ["leave game", "leave room", "quit game", "exit room"])
+@pytest.mark.parametrize("text", ["leave game", "leave room", "exit game", "exit room"])
 def test_leave_phrases_inside_a_shared_room_still_leave(fake, text):
     join_room(fake)
     fake.replies["leave"] = (200, {"ok": True, "status": "left"})
@@ -374,9 +374,9 @@ def test_notice_is_per_chat(remote):
     assert cache()["notified"][chat_key("a")] == "2099-01-01.1"
 
 
-def test_shared_join_and_start_get_the_notice(remote, fake):
+def test_shared_join_and_start_never_get_the_notice(remote, fake):
     r = join_room(fake)
-    assert "Update available" in r["message"]
+    assert "Update available" not in r["message"]  # never mid invite, room creation or join
 
 
 def test_check_off_never_fetches(monkeypatch):

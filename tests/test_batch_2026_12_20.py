@@ -177,12 +177,11 @@ def test_late_your_turn_after_the_turn_passed_has_no_badge(fake):
     assert again["status"] == "ignored" and again["stale"] is True
 
 
-def test_late_your_turn_after_skip_keeps_the_ran_out_of_time_line_once(fake):
+def test_late_your_turn_after_skip_for_a_waiting_player_is_dropped_quietly(fake):
     join_room(fake)
     set_state(fake, state(rows=[row()], turn=turn("@cy", False, 4)))
     r = shared.event("main", ev("your_turn", after_skip="@ben"))
-    assert r["status"] == "catch_up" and r["message"] == "@ben ran out of time."
-    assert r["renders"][0]["your_turn"] is False
+    assert r["status"] == "ignored" and r["message"] == "" and r["stale"] is True and not r["renders"]
 
 
 def test_late_your_turn_when_the_round_is_over_shows_game_over_once(fake):
@@ -385,11 +384,11 @@ def test_a_normal_mid_round_guess_has_no_hint(fake):
     assert r["message"] == ""
 
 
-def test_game_started_event_adds_the_hint_on_round_1(fake):
+def test_game_started_event_has_no_hint_even_on_round_1(fake):
     join_room(fake, st=state(status="lobby", turn=None, length=None))
     set_state(fake, state(you="@cy", rows=[], turn=turn("@ana", False, 1)))
     r = shared.event("main", ev("game_started"))
-    assert r["status"] == "game_started" and HINT in r["message"]
+    assert r["status"] == "game_started" and HINT not in r["message"]
 
 
 def test_game_started_event_has_no_hint_on_round_2(fake):
@@ -399,11 +398,11 @@ def test_game_started_event_has_no_hint_on_round_2(fake):
     assert r["status"] == "game_started" and HINT not in r["message"]
 
 
-def test_game_started_after_a_first_word_has_the_hint_but_banter_stays_clean(fake):
+def test_game_started_after_a_first_word_has_no_hint_and_banter_stays_clean(fake):
     join_room(fake, st=state(status="lobby", turn=None, length=None))
     set_state(fake, state(you="@cy", rows=[row("@ana", "CRANE")], turn=turn("@ben", False, 2)))
     r = shared.event("main", ev("game_started"))
-    assert HINT in r["message"]
+    assert HINT not in r["message"]
     set_state(fake, state(you="@cy", rows=[row("@ana", "CRANE", note="go go")], turn=turn("@ben", False, 3)))
     r = shared.event("main", ev("game_started"))
     assert r["message"] == "5 letters · @ana: go go"
@@ -418,6 +417,8 @@ def test_first_turn_player_gets_the_hint_on_your_turn_round_1(fake):
 
 def test_later_turns_and_round_2_have_no_hint(fake):
     join_room(fake, st=state(status="lobby", turn=None, length=None))
+    set_state(fake, state(rows=[row(), row("@cy", "PLANT")], turn=turn("@ana", True, 3)))
+    assert shared.event("main", ev("your_turn"))["message"] == HINT  # the first YOUR TURN board: once
     set_state(fake, state(rows=[row(), row("@cy", "PLANT"), row("@ana", "BRAIN")], turn=turn("@ana", True, 5)))
     assert shared.event("main", ev("your_turn"))["message"] == ""
     set_state(fake, state(round=2, rows=[], turn=turn("@ana", True, 1)))

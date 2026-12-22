@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild data/words_valid.txt and data/words_secret.txt from data/sources/.
 
-words_valid.txt  : every word a player may probe or call (ENABLE + "a", "i").
+words_valid.txt  : every word a player may probe or call (ENABLE + "a", "i" + data/words_extra.txt).
 words_secret.txt : common words Nota may pick as a secret, 3-10 letters, minus
                    first names and data/secret_blocklist.txt.
 """
@@ -24,7 +24,9 @@ def main() -> None:
         raise SystemExit("missing data/sources files (see data/SOURCES.md):\n" +
                          "\n".join(f"  {n}: {URLS[n]}" for n in missing))
     enable = {w.strip().lower() for w in (SRC / "enable1.txt").read_text().split() if w.strip().isalpha()}
-    valid = sorted(enable | {"a", "i"})
+    extra = {line.strip().lower() for line in (DATA / "words_extra.txt").read_text().splitlines()
+             if line.strip().isalpha()}  # everyday words ENABLE lacks (ramen, emoji, online...), guess-only; "#" lines skipped
+    valid = sorted(enable | {"a", "i"} | extra)
     (DATA / "words_valid.txt").write_text("\n".join(valid) + "\n")
 
     names = {w.strip().lower() for w in (SRC / "first-names.txt").read_text().split()}

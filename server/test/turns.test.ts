@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { newRoom } from "./room-harness.ts";
+import { later, newRoom } from "./room-harness.ts";
 
 // One guess per turn (2026-12-12.2): every accepted guess that doesn't win passes the turn, a clue or a call.
 // Secret in the harness is PLANET (6 letters). "stone"/"cat"/"ant" are clues, "planer"/"planes" are wrong calls.
@@ -143,4 +143,14 @@ test("turn-attached chat note is capped at 140 chars and relayed on winning gues
   const go = sent.find((s) => s.type === "game_over")!;
   assert.equal(go.extra.note.length, 140);
   assert.equal(go.extra.by, "ana");
+});
+
+test("a turn timeout wakes only the timed-out player (turn_skipped) and the next player (your_turn), nobody else", async () => {
+  const { room, tokens, sent } = await newRoom({ players: ["ana", "ben", "cy"] });
+  await later(76_000, () => room.alarm());
+  assert.deepEqual(to(sent, "turn_skipped"), ["ana"]);
+  assert.deepEqual(to(sent, "your_turn"), ["ben"]);
+  assert.equal(sent.find((s) => s.type === "your_turn")!.extra.after_skip, "ana");
+  assert.deepEqual(sent.map((s) => s.to).filter((t) => t === "cy"), []); // the waiting 3rd player hears nothing
+  assert.equal((await room.state(tokens.cy)).body.state.turn.player, "ben");
 });

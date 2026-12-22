@@ -187,9 +187,10 @@ def test_six_mid_round_commands_disambiguate_when_word_fits_board(fake, cmd_word
     fake.replies["state"] = (200, {"ok": True, "status": "state", "state": st6})
     r = cli.say(cmd_word, "dis6", "@ana")
     assert r["status"] == "disambiguate", (cmd_word, r)
-    assert len(r["buttons"]) == 2
+    # in a room, bare leave also offers "End this round (stay in room)" (2026-12-21 playtest fix)
+    assert len(r["buttons"]) == (3 if cmd_word == "leave" else 2)
     assert r["buttons"][0] == {"label": f"Guess {cmd_word.upper()}", "value": f"guess {cmd_word}"}
-    assert r["buttons"][1] == {"label": expected_label2, "value": expected_val2}
+    assert r["buttons"][-1] == {"label": expected_label2, "value": expected_val2}
 
     # Tapping the second button executes directly without re-asking
     fake.replies["leave"] = (200, {"ok": True, "status": "left"})

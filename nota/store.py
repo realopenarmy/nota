@@ -52,6 +52,17 @@ def write_atomic(path: Path, data: dict) -> None:
         raise
 
 
+def banter_hint_seen(chat: str) -> bool:
+    """Whether this player already knows how banter works (saw the hint once, or used banter on/off)."""
+    with locked_chat(chat) as st:
+        return bool(st.get("banter_hint_seen"))
+
+
+def mark_banter_hint_seen(chat: str) -> None:
+    with locked_chat(chat) as st:
+        st["banter_hint_seen"] = True
+
+
 def chat_banter(chat: str) -> bool:
     """Whether in-game banter is enabled for this chat (on by default)."""
     with locked_chat(chat) as st:

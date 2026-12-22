@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .paths import HOME, state_dir
-from .store import chat_banter, chat_key, write_atomic
+from .store import banter_hint_seen, chat_banter, chat_key, mark_banter_hint_seen, write_atomic
 
 DEFAULT_SERVER = "https://nota-server.openarmyqa.workers.dev"
 TIMEOUT_S = 6.0
@@ -799,10 +799,16 @@ def _row_note_line(st: dict, banter: bool = True) -> str:
 BANTER_HINT = "Add banter after your guess, like PLANT beat that."
 
 
-def _with_banter_hint(st: dict, msg: str, banter: bool = True) -> str:
-    """Round 1 of a shared room only: tell players how in-game table talk works (never on round 2+)."""
+def _with_banter_hint(st: dict, msg: str, banter: bool = True, chat: str | None = None) -> str:
+    """Round 1 of a shared room only: tell a player once how in-game table talk works (never on round 2+).
+    With `chat`, the hint is shown a single time per player: it is skipped once they have seen it,
+    or have used banter on / banter off (they already know how it works)."""
     if not banter or st.get("round") != 1:
         return msg
+    if chat is not None:
+        if banter_hint_seen(chat):
+            return msg
+        mark_banter_hint_seen(chat)
     return f"{msg}\n{BANTER_HINT}" if msg else BANTER_HINT
 
 
@@ -903,7 +909,7 @@ def _over_text(st: dict) -> str:
     if last.get("status") == "timeout":
         return f"Nobody played for two full rounds. The word was {w}.{nxt}"
     if last.get("status") == "abandoned":
-        return f"Everyone else left. The word was {w}.{nxt}"
+        return f"Everyone else left. The word was {w}. Invite @handle to play here, or leave."
     return f"Round over.{nxt}"
 
 
@@ -962,7 +968,21 @@ def rematch_buttons(st: dict) -> list[dict] | None:
     ]
 
 
+ALONE_BUTTONS = [{"label": "Play solo", "value": "leave and play solo"},
+                 {"label": "Leave room", "value": "leave room"}]
+
+
+def is_alone_after_round(st: dict) -> bool:
+    """A round that ended because everyone else left: nobody to play another round with."""
+    return st.get("status") == "over" and (st.get("last") or {}).get("status") == "abandoned" and len(st.get("players") or []) <= 1
+
+
 def with_rematch(res: dict, st: dict) -> dict:
+    if is_alone_after_round(st):  # no "Another round?": the room is empty, so offer solo or leaving
+        if "buttons" not in res:
+            res["question"] = "Play solo or leave?"
+            res["buttons"] = [dict(b) for b in ALONE_BUTTONS]
+        return res
     b = rematch_buttons(st)
     if b and "buttons" not in res:
         res["question"] = "Another round?"
@@ -1000,7 +1020,7 @@ def with_catch_up(chat: str, res: dict) -> dict:
         return res
     _backfill_chat(chat)
     status = res.get("status")
-    if status in ("error", "rate_limited", "left", "room_closed", "help", "rules", "disambiguate", "guide", "scores", "banter_set", "theme_set"):
+    if status in ("error", "rate_limited", "left", "room_closed", "help", "rules", "disambiguate", "guide", "scores", "banter_set", "banter_off", "theme_set"):
         return res
     fp = res.get("fingerprint")
     if fp and _shown(chat) == fp:
@@ -1414,7 +1434,7 @@ def start(chat: str, spec: int | str | None = None) -> dict:
         return _state_res("game_active", st, f"The game is already on. {_turn_line(st)}")
     mins = int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']
     msg = (f"{st['code']} · round {st['round']} · {st['length']} letters · {mins} min turns. {_turn_line(st)}")
-    return _state_res("started", st, _with_banter_hint(st, msg, banter=chat_banter(chat)))
+    return _state_res("started", st, _with_banter_hint(st, msg, banter=chat_banter(chat), chat=chat))
 
 
 def set_family(chat: str, on: bool) -> dict:
@@ -1478,6 +1498,9 @@ def guess(chat: str, word: str, bare: bool = False, note: str | None = None) -> 
         return _res("waiting_for_host", f"Waiting for {st['host']} to start the game.",
                     fingerprint=_fingerprint(st))
     if s == "not_your_turn":
+        if _just_timed_out(rec, st):
+            _save_shown(chat, _fingerprint(st))  # the "Time's up" notice already said it; no second reply, no board
+            return _res("ignored", "", fingerprint=_fingerprint(st), timed_out=True)
         return _res("not_your_turn", f"Not your turn, {me}. {body['turn']}'s ({_left(st)}).")
     if s == "no_game":
         if st.get("status") in ("lobby", "over"):
@@ -1500,7 +1523,7 @@ def guess(chat: str, word: str, bare: bool = False, note: str | None = None) -> 
             return _state_res("won", st, _over_text(st))
         if s == "wrong_call" and body.get("kind") == "probe":
             s = "probed"
-        return _state_res(s, st, _with_banter_hint(st, "", banter=chat_banter(chat)))
+        return _state_res(s, st, _with_banter_hint(st, "", banter=chat_banter(chat), chat=chat))
     if s == "won":
         return _state_res("won", st, _over_text(st))
     if s == "wrong_call" and body.get("kind") == "probe":  # a clue word: it used the turn too
@@ -2000,6 +2023,23 @@ def _chat_for_room(room: str, preferred: str) -> str | None:
     return None
 
 
+TIMEOUT_QUIET_S = 10  # after "Time's up", a message sent right then gets no "Not your turn" on top
+
+
+def _note_timeout(chat: str, st: dict) -> None:
+    """Remember that this player's turn was just skipped (room, round, when), so a message they sent at that
+    moment is not also answered with "Not your turn"."""
+    with membership(chat) as rec:
+        if rec.get("room"):
+            rec["timed_out"] = {"room": rec["room"], "round": st.get("round"), "at": time.time()}
+
+
+def _just_timed_out(rec: dict, st: dict) -> bool:
+    t = rec.get("timed_out") or {}
+    return (bool(t) and t.get("room") == (st.get("code") or rec.get("room")) and t.get("round") == st.get("round")
+            and 0 <= time.time() - float(t.get("at") or 0) <= TIMEOUT_QUIET_S)
+
+
 def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
     """Handle a webhook wake. The payload only says *what* happened; the text and board always come
     from a fresh, authenticated read of the room, so a forged payload can't make Nota post anything new."""
@@ -2034,20 +2074,24 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
     fp = _fingerprint(st)
     banter = chat_banter(chat)
     if t == "your_turn":
-        skip = f"{ev['after_skip']} ran out of time." if ev.get("after_skip") else ""
+        # After a timeout the next player gets only the board: the badge says it is their turn, and nobody is
+        # told whose turn was skipped. A banter line is not repeated either (they saw it when it was played).
+        after_skip = bool(ev.get("after_skip"))
         if _shown(chat) == fp:
             return _res("ignored", "", stale=True)  # this chat already saw exactly this state (late or duplicate wake)
         if not (active and turn.get("you")):
             # The turn already passed (or the round ended) before this wake arrived: catch up quietly,
             # never with a stale YOUR TURN badge or turn prompt (the board is drawn from live state).
+            if after_skip and active:
+                return _res("ignored", "", stale=True)  # a timeout is none of a waiting player's business
             _save_shown(chat, fp)
             if st.get("status") == "over":
                 return _state_res("catch_up", st, _over_text(st))
-            return _state_res("catch_up", st, skip or _row_note_line(st, banter=banter))
+            return _state_res("catch_up", st, _row_note_line(st, banter=banter))
         _save_shown(chat, fp)
-        msg = skip or _row_note_line(st, banter=banter)
-        if not msg and len(st.get("rows") or []) <= 1:  # first look at this round's board, no banter yet
-            msg = _with_banter_hint(st, msg, banter=banter)
+        msg = "" if after_skip else _row_note_line(st, banter=banter)
+        if not msg:  # this player's first YOUR TURN board, no banter on it: explain banter once
+            msg = _with_banter_hint(st, msg, banter=banter, chat=chat)
         return _state_res("your_turn", st, msg)
     if t == "board_updated":
         if not active or _shown(chat) == fp:
@@ -2062,6 +2106,7 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
             return _res("ignored", "", stale=True)
         return _res("one_minute_left", f"1 min left, {st['you']}. Call now or the turn passes.")
     if t == "turn_skipped":
+        _note_timeout(chat, st)
         if not active or not turn:
             return _res("ignored", "", stale=True)  # the round already ended: let game_over land on its own
         if turn.get("you") or (ev.get("next") and turn.get("player") != ev.get("next")):
@@ -2106,9 +2151,9 @@ def event(chat: str, raw: str, defer_mark: bool = False) -> dict:
             if note_line:  # keep word length visible even when the host attached banter
                 return _state_res("game_started", st, f"{st['length']} letters · {note_line}")
             msg = f"{st['code']} · round {st['round']} · {st['length']} letters."
-            return _state_res("game_started", st, _with_banter_hint(st, msg, banter=banter))
+            return _state_res("game_started", st, msg)  # the banter hint waits for this player's first YOUR TURN board
         mins = int(st['limits']['turn_s'] // 60) or st['limits']['turn_s']
-        return _state_res("game_started", st, _with_banter_hint(st, f"{st['code']} is on · {st['length']} letters · {mins} min turns.", banter=banter))
+        return _state_res("game_started", st, f"{st['code']} is on · {st['length']} letters · {mins} min turns.")
     if t == "player_joined":
         host = f" {_start_hint(st)}" if st["status"] != "active" and len(st.get("players") or []) >= 2 else ""
         return _res("player_joined", f"{ev.get('joined', 'A player')} joined {st['code']}. {_lobby_text(st)}{host}")
