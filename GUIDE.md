@@ -85,7 +85,7 @@ Nota: I'll draft a short report and show it to you before anything is sent. What
 
 A word that is **shorter** than the board gets a clue. A word with **exactly** the board's length is a **call**: if it's the secret you win, if not you just get a clue. Wrong calls cost nothing. In a shared room every guess, a clue or a call, uses your turn.
 
-If you type something that isn't a word, Nota says so and nothing is counted. A word longer than the board is rejected too. Chat that isn't a command or a single word is ignored, so talk freely.
+If you type something that isn't a word, Nota says so and nothing is counted. A word longer than the board is rejected too. Chat that isn't a command or a single word is usually ignored, so talk freely (see Guess plus a comment for the exceptions).
 
 ## Reading the board
 
@@ -137,6 +137,36 @@ The first player to call the word wins **1 point**, whatever the length of the w
 ## Cancelling
 
 Stuck? Type `vote cancel`. In a solo game, the player who started it can end it this way even before the first guess. Only players who played this word and were active in the last 10 minutes count. When more than half of them vote, Nota shows the word, no winner, and waits: it says "Type new game to play again." and does not start a new game on its own.
+
+## Play vs. Bot
+
+Want an opponent without waiting for a friend? Play against Grok Bot, one on one.
+
+`vs bot`
+
+Nota asks "Pick Grok Bot's level:" with three buttons: **Casual**, **Sharp**, **Ruthless**. Tap one, or type the level yourself, like `vs bot sharp`. `vs. bot`, `play vs bot`, `play vs. bot`, `vs grok bot` and `play vs grok bot` all work too (so do `against bot` and `with bot`).
+
+You: `vs bot`  
+Nota: Pick Grok Bot's level: (Casual / Sharp / Ruthless)
+
+`vs bot ruthless 6`
+
+Start right away on a level, with an optional word length from 3 to 10 letters (`vs bot 6 ruthless` works too). Without a length, the word is a random 4 to 6 letters.
+
+You: `vs bot ruthless 6`  
+Nota: vs. Grok Bot (Ruthless) · 6 letters. You go first. (plus a short opening line from Grok Bot)
+
+- **Levels.** Casual is a relaxed warm-up: it throws in some random probes and works mostly from the last 4 rows of the board. Sharp plays carefully. Ruthless plays hard and takes a calculated shot once only a few words can still fit.
+- **Fair play.** Grok Bot never sees the secret word. It only uses the guesses and clues on the board, the same information you have, and it may play shorter probe words, just like you.
+- **You go first, and there is no timer.** Take as long as you like. After each of your guesses, Grok Bot answers with its own guess, and then it's your turn again. Your name shows as **You** on the board.
+- **Clean boards mid-round.** Each turn just shows the updated board. Grok Bot adds a short line only when the game starts and when it ends, and never repeats its last line. Type `banter off` to turn those lines off too.
+- **Ending a round.** The first to call the word wins. To give up, type `stop the game` (or `vote cancel`); Nota asks you to confirm, then shows the word. After the round you get three buttons: **Rematch (Casual)**, **Rematch (Sharp)** or **Rematch (Ruthless)** for the level you just played (or type `rematch`), **Change level** to pick a level again, and **Not now**.
+- **Scores.** Type `scores` to see your record against Grok Bot, with a breakdown by level, for example "vs. Grok Bot: 3-2 (Casual 2-0, Sharp 1-1, Ruthless 0-1)". The numbers are your wins and losses.
+- **From a shared room.** If you type `vs bot` while you're in a shared room, Nota asks "You're in room K7P3. Leave the room to play vs. Grok Bot?" with **Leave room & play vs. Bot** and **Stay** buttons.
+
+## Guess plus a comment
+
+In a shared room you can add a note after your guess with a space, like `PLANT beat that`. If punctuation is stuck to the guess instead, like `Haha, fair enough`, Nota doesn't count anything and replies with one short line during an active round: "Use a space after your guess for banter (like PLANT beat that), or send one word to guess." With banter off it says "Banter is off. Send one word to guess, or type banter on." In a solo game or vs. Bot there is no banter after your guess, so `Haha, fair enough` gets "Send one word to guess." (and so does `Haha fair enough` vs. Bot). Questions ending in `?`, chat while no round is running, and plain multi-word chat in a solo game stay quiet.
 
 ## Play with friends (shared game)
 

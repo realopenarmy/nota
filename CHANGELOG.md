@@ -2,6 +2,19 @@
 
 Newest first. Each entry starts with the VERSION it ships in. The first line of each entry is what the bot tells its owner when it picks up that version, so keep it to one plain sentence.
 
+## 2026-12-22.1 (Dec 22, 2026)
+
+New Play vs. Bot mode: take on Grok Bot one on one at Casual, Sharp or Ruthless, with rematch and change-level buttons after each round.
+
+- **Play vs. Bot (client).** Type `vs bot` (also `vs. bot`, `play vs bot`, `play vs. bot`, `vs grok bot`, `play vs grok bot`) and Nota asks "Pick Grok Bot's level:" with **Casual**, **Sharp** and **Ruthless** buttons. Name the level and an optional length to start directly, like `vs bot sharp` or `vs bot ruthless 6`. Without a length the word is a random 4 to 6 letters; any length from 3 to 10 can be named. You go first, there is no timer, and your name shows as You on the board, which is labeled "vs. Grok Bot · <level>".
+- **Fair play (client).** Grok Bot never sees the secret word: it chooses from the guesses and clues on the board only, and it may play shorter probe words. Casual plays a relaxed game, working mostly from the last 4 board rows; Sharp plays carefully; Ruthless plays hard and takes a calculated shot once only a few words can still fit.
+- **Clean mid-round boards (client).** Mid-round vs. Bot turns show just the updated board. Grok Bot adds a short line only at the opening and at the win or loss, never repeats its previous line, and `banter off` hides those lines too.
+- **After a vs. Bot round (client).** Three buttons: **Rematch (Casual)**, **Rematch (Sharp)** or **Rematch (Ruthless)** for the level just played (or type `rematch` or `another round`, same level and length), **Change level** (opens the level picker), and **Not now** ("No problem. Type vs bot, new game, or new shared game whenever you're ready."). `stop the game` asks to confirm before ending a vs. Bot round.
+- **Scores by level (client).** `scores` adds "vs. Grok Bot: 3-2 (Casual 2-0, Sharp 1-1, Ruthless 0-1)", your wins and losses overall and for each level played.
+- **Welcome card and idle prompt (client).** The welcome "Play?" card now offers Play solo, vs. Bot and Play with a friend (see `SETUP.md`). With no game going, Nota says "No game right now. Type new game, vs bot, or new shared game to start." Typing `vs bot` inside a shared room asks before leaving the room.
+- **Bad banter format nudge (client).** During an active round, a guess with punctuation stuck to it, like "Haha, fair enough", used to be ignored silently. Now it gets one short line: "Send one word to guess." in solo and vs. Bot (vs. Bot also nudges a plain "Haha fair enough"), or "Use a space after your guess for banter (like PLANT beat that), or send one word to guess." in a shared room (the banter-off notice if banter is off). Questions ending in `?`, idle chats, and missed-board catch-ups are unchanged.
+- **Tests and docs.** Added `tests/test_vs_bot.py` and `tests/test_banter_format.py`; updated `GUIDE.md`, `README.md`, `SETUP.md`, `CHANGELOG.md` and `Nota-How-to-Play.pdf`. The shared-game server is unchanged, so this release is client-only.
+
 ## 2026-12-21.1 (Dec 21, 2026)
 
 Clearer stop, quit and leave options mid-round, a banter hint shown only once, a short reply when banter is off, 86 more everyday words, and quieter timeout and round-end messages.
