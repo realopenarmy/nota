@@ -321,13 +321,20 @@ BOT_REMATCH_BUTTONS = [
 ]
 
 
+def _bot_human_label(player: str | None) -> str:
+    raw = (player or "").strip()
+    if not raw or raw.lower() in ("host", "player", "you", "me", "user"):
+        return "You"
+    return raw
+
+
 def is_bot_game(g: dict | None) -> bool:
     return bool(g and g.get("mode") == "bot")
 
 
 def bot_board_spec(state: dict, game: dict, your_turn: bool = True) -> dict:
     from . import bot as bot_mod
-    human = game.get("human") or game.get("started_by") or "You"
+    human = _bot_human_label(game.get("human") or game.get("started_by"))
     bot_name = game.get("bot") or bot_mod.BOT_NAME
     color_for(state, human)
     color_for(state, bot_name)
@@ -383,8 +390,9 @@ def new_bot_game(state: dict, player: str, now: float, difficulty: str = "sharp"
     avoid = recent | rules.family_blocklist() if family_on else recent
     word = rules.normalize(secret) if secret else rules.pick_secret(rng, avoid, length=n)
     state["game_seq"] = state.get("game_seq", 0) + 1
+    human = _bot_human_label(player)
     bot_name = bot_mod.BOT_NAME
-    color_for(state, player)
+    color_for(state, human)
     color_for(state, bot_name)
     g = {
         "id": f"g{state['game_seq']}",
@@ -393,12 +401,12 @@ def new_bot_game(state: dict, player: str, now: float, difficulty: str = "sharp"
         "secret": word,
         "status": "active",
         "started_at": now,
-        "started_by": player,
-        "human": player,
+        "started_by": human,
+        "human": human,
         "bot": bot_name,
         "family": family_on,
         "probes": [],
-        "activity": {player: now},
+        "activity": {human: now},
         "votes": {},
     }
     state["game"] = g
@@ -439,13 +447,12 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
     if g.get("family") and word in rules.family_blocklist():
         return {"status": "rejected", "message": "Family mode is on, so that word isn't allowed.", "renders": []}
 
+    human = _bot_human_label(g.get("human") or player)
     dup = next((p for p in g["probes"] if p["word"] == word), None)
     if dup:
         a, b = rules.clue(secret, word)
-        who = "you" if dup["player"] == player else dup["player"]
+        who = "you" if dup["player"] in (player, human) else dup["player"]
         return {"status": "repeat", "message": f"{word} was already tried by {who}: {pair(a, b)}.", "renders": []}
-
-    human = g.get("human") or player
     bot_name = g.get("bot") or bot_mod.BOT_NAME
     tier = g.get("difficulty", "sharp")
     color_for(state, human)

@@ -379,3 +379,18 @@ def test_vs_bot_in_shared_room_asks_before_leaving(monkeypatch):
     assert r["status"] == "confirm_leave"
     assert r["room"] == "ABCD"
     assert any(b["value"] == "leave and vs bot sharp 5" for b in r["buttons"])
+
+
+def test_vs_bot_host_player_displays_as_you():
+    from nota import store
+    res = cli.run("vs_bot", "host-label", "host", '{"difficulty": "sharp", "length": "5"}', msg_id="m1")
+    assert res["status"] == "started"
+    with store.locked_chat("host-label") as st:
+        assert st["game"]["human"] == "You"
+        spec = game.bot_board_spec(st, st["game"])
+        assert spec["players"][0]["name"] == "You"
+    res2 = cli.run("guess", "host-label", "host", "PLANT", msg_id="m2")
+    assert res2["status"] in ("wrong_call", "won")
+    with store.locked_chat("host-label") as st2:
+        rows = st2["game"]["probes"] if st2.get("game") else st2["history"][-1]["probes"]
+        assert rows[0]["player"] == "You"
