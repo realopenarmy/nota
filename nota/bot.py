@@ -21,6 +21,8 @@ import numpy as np
 from . import rules
 
 BOT_NAME = "Grok Bot"
+# Casual remembers only this many of the most recent board rows when narrowing candidates.
+CASUAL_MEMORY_ROWS = 4
 DIFFICULTIES = ("casual", "sharp", "ruthless")
 DIFFICULTY_LABELS = {
     "casual": "Casual",
@@ -175,6 +177,14 @@ def choose_bot_guess(
     r = rng if rng is not None else random.Random()
     words, idx, lengths, arr, cnt = _word_tables()
     cands, tried = public_candidates(secret_length, rows, family=family)
+    if tier == "casual" and len(rows) > CASUAL_MEMORY_ROWS:
+        # Human-like memory blur: Casual only holds on to the most recent rows, so older
+        # clues can slip. It still never repeats a word already on the board.
+        blurred, _ = public_candidates(secret_length, list(rows)[-CASUAL_MEMORY_ROWS:], family=family)
+        words_all = _word_tables()[0]
+        blurred = np.array([c for c in blurred if words_all[c] not in tried], dtype=np.int64)
+        if len(blurred) > 0:
+            cands = blurred
     nc = len(cands)
 
     all_len_ok = np.where(lengths <= secret_length)[0]
@@ -286,26 +296,36 @@ _BANTER: dict[str, dict[str, tuple[str, ...]]] = {
             "Let's have some fun. Your move!",
             "Ready when you are. Take the first swing!",
             "Warm-up time. Give me your best opener.",
+            "Fresh board, fresh start. You first!",
+            "Good to see you. Take the first swing whenever you like.",
         ),
         "big_clue": (
             "Ooh, nice clue! That narrows things down.",
             "Strong read! The board is opening up.",
             "Whoa, that's a big clue.",
+            "Nice one! I need to rethink a few things.",
+            "That helped a lot. Okay, my turn to keep up.",
         ),
         "zero_zero": (
             "Ha, 0-0! Happens to the best of us.",
             "Nothing there, which actually rules out a lot!",
             "Clean miss! At least we know what's not in it.",
+            "Oops, 0-0! That stings a little.",
+            "Well, that whiffed. Onward!",
         ),
         "bot_win": (
             "Got it! Great game, want a rematch?",
             "Snuck that one in! Fun round, run it back?",
             "Called it! That was a fun one.",
+            "Woohoo, got there first! Good game.",
+            "That one is mine! Thanks for the fun round.",
         ),
         "human_win": (
             "You got it! Nicely played.",
             "Clean solve! You read that board great.",
             "Boom, nicely done! Ready for another?",
+            "Wow, you got me! Great job.",
+            "You beat me fair and square. Nice solving!",
         ),
     },
     "sharp": {
@@ -313,26 +333,36 @@ _BANTER: dict[str, dict[str, tuple[str, ...]]] = {
             "Game on. Let's see who reads the board better.",
             "Your move first. Don't waste it.",
             "Board is set. Show me what you've got.",
+            "New round. Let us see who gets there first.",
+            "Ready. Open strong.",
         ),
         "big_clue": (
             "Strong clue. I'm paying attention now.",
             "Now it's getting interesting.",
             "Big hit on the board. Race is on.",
+            "That clue changes things. Noted.",
+            "Solid hit. I will have to work for this one.",
         ),
         "zero_zero": (
             "Zero and zero. Bold, or unlucky?",
             "0-0. Eliminating letters the hard way.",
             "Blank slate on that row. Useful, though.",
+            "A clean miss. Those letters are out.",
+            "Nothing landed, but it still narrows the field.",
         ),
         "bot_win": (
             "Called it. Close one, run it back?",
             "Beat you to the finish. Rematch?",
             "Locked it in. Want another shot?",
+            "Got it first. Good game.",
+            "That one goes to me. Another round?",
         ),
         "human_win": (
             "Well played, you beat me to it.",
             "Sharp solve. You earned that one.",
             "Good read. I was one turn behind you.",
+            "Nicely done. You read it faster than I did.",
+            "You earned that one. Good game.",
         ),
     },
     "ruthless": {
@@ -340,26 +370,36 @@ _BANTER: dict[str, dict[str, tuple[str, ...]]] = {
             "Good luck. You'll need a clean read.",
             "You go first. Make it count.",
             "No warm-ups here. Your move.",
+            "Let us begin. Precision wins.",
+            "The board is ready. Your move.",
         ),
         "big_clue": (
             "Useful. Noted.",
             "That narrows it. Stay sharp.",
             "Good clue. Don't leave the door open.",
+            "Strong clue. I will use it.",
+            "That helps. Keep it coming.",
         ),
         "zero_zero": (
             "No letters. The board still tells us plenty.",
             "0-0. Every miss trims the tree.",
             "Nothing matched. Quietly informative.",
+            "0-0. Useful elimination.",
+            "A miss, but not a wasted turn.",
         ),
         "bot_win": (
             "Solved. Good game.",
             "Closed it out. Try again when ready.",
             "Locked and solved. Rematch?",
+            "Solved first. Good game.",
+            "Finished it. Another round if you want one.",
         ),
         "human_win": (
             "Ruthless, beaten. That was sharp work.",
             "You beat Ruthless. Well read, I respect that.",
             "Clean win against Ruthless. Tip of the hat.",
+            "You outplayed Ruthless. Well done.",
+            "Ruthless, beaten cleanly. Respect.",
         ),
     },
 }
@@ -380,11 +420,16 @@ def detect_turn_moment(
     return None
 
 
-def bot_banter(difficulty: str, moment: str, rng: random.Random | None = None) -> str:
-    """Pick a short, tier-flavored banter line for a key moment. Never sees the secret."""
+def bot_banter(difficulty: str, moment: str, rng: random.Random | None = None,
+               avoid: str | None = None) -> str:
+    """Pick a short, tier-flavored banter line for a key moment. Never sees the secret.
+
+    avoid: the last banter line Grok Bot said in this round; it is never repeated back-to-back.
+    """
     tier = normalize_difficulty(difficulty)
     lines = _BANTER[tier].get(moment)
     if not lines:
         return ""
     r = rng if rng is not None else random.Random()
-    return r.choice(lines)
+    choices = [ln for ln in lines if ln != avoid] or list(lines)
+    return r.choice(choices)

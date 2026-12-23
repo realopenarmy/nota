@@ -225,7 +225,7 @@ def test_human_goes_first_and_wins_with_rematch_and_scores():
         win = cli.run("guess", chat, "@alex", "WATER", now=1010.0, seed=12, bot_delay=0.0)
         assert win["status"] == "won"
         assert win["winner"] == "@alex"
-        assert [b["label"] for b in win["buttons"]] == ["Rematch", "Not now"]
+        assert [b["label"] for b in win["buttons"]] == ["Rematch (Ruthless)", "Change level", "Not now"]
         assert "Ruthless" in win["message"]  # special respect when beating Ruthless
         assert chr(0x2014) not in win["message"]
         assert win["image"] and Path(win["image"]).is_file()
@@ -260,7 +260,7 @@ def test_bot_win_flow_and_not_now():
     assert res["status"] == "won"
     assert res["winner"] == bot.BOT_NAME
     assert res["word"] == "WATER"
-    assert [b["label"] for b in res["buttons"]] == ["Rematch", "Not now"]
+    assert [b["label"] for b in res["buttons"]] == ["Rematch (Sharp)", "Change level", "Not now"]
     assert res["image"] and Path(res["image"]).is_file()
 
     # Check scores show 0-1
@@ -299,7 +299,7 @@ def test_stop_quit_leave_and_cancel_in_bot_game():
     c = cli.say("vote cancel", chat, "@alex", now=1003.0)
     assert c["status"] == "cancelled"
     assert c["word"] == "WATER"
-    assert [b["label"] for b in c["buttons"]] == ["Rematch", "Not now"]
+    assert [b["label"] for b in c["buttons"]] == ["Rematch (Sharp)", "Change level", "Not now"]
 
 
 # ---------- 4. Key-moment banter & banter off suppression ----------
@@ -424,3 +424,145 @@ def test_vs_bot_7_letter_softening_keeps_ruthless_surgical_and_fair():
     sharp_picks = {bot.choose_bot_guess(7, rows, "sharp", random.Random(s)) for s in range(30)}
     assert "REPAIRS" in sharp_picks
     assert len(sharp_picks) > 1
+
+
+# ---------- 6. Rematch / Change level, Casual memory blur, no back-to-back banter ----------
+
+
+
+def _casual_win_buttons(chat, tier, secret="WATER"):
+    cli.run("vs_bot", chat, "@alex", '{"difficulty": "%s", "length": "%d"}' % (tier, len(secret)),
+            now=1000.0, secret=secret, seed=1)
+    return cli.run("guess", chat, "@alex", secret, now=1005.0, seed=2, bot_delay=0.0)
+
+
+def test_end_of_round_offers_rematch_tier_change_level_and_not_now():
+    for tier, label in (("casual", "Casual"), ("sharp", "Sharp"), ("ruthless", "Ruthless")):
+        win = _casual_win_buttons(f"btn-{tier}", tier)
+        assert win["status"] == "won"
+        assert win["buttons"] == [
+            {"label": f"Rematch ({label})", "value": "rematch"},
+            {"label": "Change level", "value": "vs bot"},
+            {"label": "Not now", "value": "not now"},
+        ]
+
+
+def test_change_level_opens_tier_picker_after_round():
+    chat = "btn-change"
+    _casual_win_buttons(chat, "casual")
+    pick = cli.say("vs bot", chat, "@alex", now=1010.0)
+    assert pick["status"] == "choose_difficulty"
+    assert pick["message"] == "Pick Grok Bot's level:"
+    assert [b["label"] for b in pick["buttons"]] == ["Casual", "Sharp", "Ruthless"]
+    nxt = cli.say("vs bot ruthless", chat, "@alex", now=1012.0)
+    assert nxt["status"] == "started" and nxt["difficulty"] == "ruthless"
+
+
+def test_not_now_after_bot_round_mentions_all_three_modes():
+    chat = "btn-notnow"
+    _casual_win_buttons(chat, "sharp")
+    nn = cli.say("not now", chat, "@alex", now=1010.0)
+    assert nn["status"] == "not_now"
+    for phrase in ("vs bot", "new game", "new shared game"):
+        assert phrase in nn["message"]
+    assert chr(0x2014) not in nn["message"]
+
+
+def test_casual_memory_blur_only_uses_recent_rows_and_stays_fair():
+    assert bot.CASUAL_MEMORY_ROWS == 4
+    # Older rows that contradict the recent ones: Casual may forget them, Sharp/Ruthless never do.
+    # Board: an old 0-0 row plus recent rows. Build a case where the full-history candidate set
+    # differs from the last-4-rows set.
+    secrets = [w for w in rules.secret_words() if len(w) == 5]
+    found = None
+    rng = random.Random(7)
+    for _ in range(400):
+        secret = rng.choice(secrets)
+        rows = []
+        for _k in range(7):
+            g = rng.choice(secrets)
+            if g == secret or any(g == r[0] for r in rows):
+                continue
+            a, b = rules.clue(secret, g)
+            rows.append((g, a, b))
+        if len(rows) < 6:
+            continue
+        full, tried = bot.public_candidates(5, rows)
+        recent, _ = bot.public_candidates(5, rows[-4:])
+        if len(recent) > len(full) + 3:
+            found = (rows, full, recent, tried)
+            break
+    assert found, "expected a board where older clues matter"
+    rows, full, recent, tried = found
+    words = bot._word_tables()[0]
+    full_words = {words[i] for i in full}
+    blurred_words = {words[i] for i in recent} - tried
+    extra = blurred_words - full_words
+    assert extra  # Casual's blurred view includes words older clues ruled out
+    # Casual never repeats a tried word, and its picks come from common words
+    for s in range(60):
+        pick = bot.choose_bot_guess(5, rows, "casual", random.Random(s))
+        assert pick in rules.secret_words()
+        assert pick not in tried
+
+
+def test_casual_is_weaker_than_sharp_with_memory_blur():
+    # Casual should not snipe the one consistent word as reliably as Sharp when older clues are forgotten.
+    secrets = [w for w in rules.secret_words() if len(w) == 5]
+    rng = random.Random(11)
+    casual_hits = sharp_hits = boards = 0
+    words = bot._word_tables()[0]
+    for _ in range(3000):
+        if boards >= 40:
+            break
+        secret = rng.choice(secrets)
+        rows = []
+        for _k in range(8):
+            g = rng.choice(secrets)
+            if g == secret or any(g == r[0] for r in rows):
+                continue
+            a, b = rules.clue(secret, g)
+            rows.append((g, a, b))
+        if len(rows) < 6:
+            continue
+        full, _ = bot.public_candidates(5, rows)
+        if len(full) != 1 or words[full[0]] != secret:
+            continue
+        boards += 1
+        casual_hits += sum(bot.choose_bot_guess(5, rows, "casual", random.Random(s)) == secret for s in range(10))
+        sharp_hits += sum(bot.choose_bot_guess(5, rows, "sharp", random.Random(s)) == secret for s in range(10))
+    assert boards >= 10
+    assert casual_hits < sharp_hits
+
+
+def test_bot_banter_never_repeats_last_line_back_to_back():
+    for tier, moments in bot._BANTER.items():
+        for moment, lines in moments.items():
+            assert len(lines) >= 5, f"{tier}/{moment} should have varied lines"
+            assert len(set(lines)) == len(lines)
+            for last in lines:
+                for s in range(40):
+                    assert bot.bot_banter(tier, moment, random.Random(s), avoid=last) != last
+
+
+def test_bot_game_tracks_last_banter_and_avoids_repeats():
+    chat = "banter-track"
+    start = cli.run("vs_bot", chat, "@alex", '{"difficulty": "casual", "length": "5"}',
+                    now=1000.0, secret="QUEEN", seed=3)
+    with locked_chat(chat) as st:
+        opening = st["game"].get("last_banter")
+    assert opening and opening in start["message"]
+    said = [opening]
+    t = 1001.0
+    for w in ("STOMP", "FUZZY", "BAKER", "CIVIC", "MUMMY", "PUPPY", "VIVID", "RADAR"):
+        r = cli.run("guess", chat, "@alex", w, now=t, seed=int(t), bot_delay=0.0)
+        t += 1
+        if r["status"] == "won":
+            break
+        if r.get("message"):
+            said.append(r["message"])
+        with locked_chat(chat) as st:
+            if game.active_game(st):
+                assert st["game"].get("last_banter") == said[-1]
+    for a, b in zip(said, said[1:]):
+        assert a != b

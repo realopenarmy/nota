@@ -163,7 +163,7 @@ def test_idle_word_after_a_game_hints_to_start_one():
     assert say("idle", "@a", "lol", 2)["status"] == "ignored"  # no game has ended yet; chatter
     cli.run("guess", "idle", "@a", "cat", now=3)
     r = say("idle", "@a", "dog", 4)
-    assert r["status"] == "no_game" and "Type new game to start one." in r["message"]
+    assert r["status"] == "no_game" and "Type new game, vs bot, or new shared game to start." in r["message"]
     assert say("idle", "@a", "lol", 5)["status"] == "ignored"
     r = say("idle", "@a", "new game 5", 6)
     assert r["status"] == "started" and r["length"] == 5

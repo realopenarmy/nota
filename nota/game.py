@@ -315,10 +315,15 @@ def guide() -> dict:
 
 # ---------- vs. Bot mode ----------
 
-BOT_REMATCH_BUTTONS = [
-    {"label": "Rematch", "value": "rematch"},
-    {"label": "Not now", "value": "not now"},
-]
+def bot_rematch_buttons(difficulty: str | None) -> list[dict]:
+    """End of a vs. Bot round: rematch the same level (named), change level, or stop."""
+    from . import bot as bot_mod
+    tier_label = bot_mod.DIFFICULTY_LABELS.get(difficulty or "sharp", "Sharp")
+    return [
+        {"label": f"Rematch ({tier_label})", "value": "rematch"},
+        {"label": "Change level", "value": "vs bot"},
+        {"label": "Not now", "value": "not now"},
+    ]
 
 
 def _bot_human_label(player: str | None) -> str:
@@ -418,6 +423,8 @@ def new_bot_game(state: dict, player: str, now: float, difficulty: str = "sharp"
     header = f"vs. {bot_name} ({tier_label}) \u00b7 {len(word)} letters. You go first."
     if banter:
         line = bot_mod.bot_banter(tier, "opening", rng=rng)
+        if line:
+            g["last_banter"] = line
         msg = f"{header}\n{line}" if line else header
     else:
         msg = header
@@ -472,7 +479,9 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
         _archive(state, g)
         head = f"You called it: {word}! ({guesses} guess{'es' if guesses != 1 else ''})"
         if banter:
-            line = bot_mod.bot_banter(tier, "human_win", rng=rng)
+            line = bot_mod.bot_banter(tier, "human_win", rng=rng, avoid=g.get("last_banter"))
+            if line:
+                g["last_banter"] = line
             msg = f"{head}\n{line}" if line else head
         else:
             msg = head
@@ -483,7 +492,7 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
             "word": word,
             "winner": human,
             "message": msg,
-            "buttons": list(BOT_REMATCH_BUTTONS),
+            "buttons": bot_rematch_buttons(tier),
             "renders": [bot_board_spec(state, g, your_turn=False)],
         }
 
@@ -510,7 +519,9 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
         _archive(state, g)
         head = f"{bot_name} called it: {bot_word}! ({guesses} guess{'es' if guesses != 1 else ''})"
         if banter:
-            line = bot_mod.bot_banter(tier, "bot_win", rng=rng)
+            line = bot_mod.bot_banter(tier, "bot_win", rng=rng, avoid=g.get("last_banter"))
+            if line:
+                g["last_banter"] = line
             msg = f"{head}\n{line}" if line else head
         else:
             msg = head
@@ -522,14 +533,16 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
             "winner": bot_name,
             "bot_guess": bot_word,
             "message": msg,
-            "buttons": list(BOT_REMATCH_BUTTONS),
+            "buttons": bot_rematch_buttons(tier),
             "renders": [bot_board_spec(state, g, your_turn=False)],
         }
 
     # 4. Round continues: human's turn again, key-moment banter only
     moment = bot_mod.detect_turn_moment(len(secret), (a, b), (ba, bb))
     if banter and moment:
-        msg = bot_mod.bot_banter(tier, moment, rng=rng)
+        msg = bot_mod.bot_banter(tier, moment, rng=rng, avoid=g.get("last_banter"))
+        if msg:
+            g["last_banter"] = msg
     else:
         msg = ""
     return {
@@ -571,7 +584,7 @@ def cancel_bot_game(state: dict, player: str, now: float) -> dict:
         "difficulty": g.get("difficulty", "sharp"),
         "word": word,
         "message": f"Round ended. The word was {word}.",
-        "buttons": list(BOT_REMATCH_BUTTONS),
+        "buttons": bot_rematch_buttons(g.get("difficulty", "sharp")),
         "renders": [card],
     }
 

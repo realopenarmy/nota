@@ -1118,7 +1118,7 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
         if not in_room and nn.get("status") == "ignored":
             with locked_chat(chat) as st:
                 if st.get("last_mode") == "bot" and not game.active_game(st):
-                    nn = {"status": "not_now", "message": "No problem. Type vs bot or new game whenever you're ready.",
+                    nn = {"status": "not_now", "message": "No problem. Type vs bot, new game, or new shared game whenever you're ready.",
                           "renders": []}
         return finish(nn, chat, cmd)  # the invite card's second button: harmless anywhere
     if cmd == "invite" and not in_room:
