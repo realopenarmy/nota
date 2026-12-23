@@ -80,6 +80,8 @@ PREFIXED = re.compile(r"^\s*(?:guess|probe|call)\s+([A-Za-z]+)[.!?,]*(?:\s+(.+?)
 BARE = re.compile(r"^\s*([A-Za-z]+)\s*[.!?,]*\s*$")
 # active-round shared guess with a short table-talk note: "PLANT beat that" or 'PLANT "beat that"'
 GUESS_NOTE = re.compile(r"^\s*([A-Za-z]+)\s+(.+?)\s*$")
+# guess-plus-banter typed with punctuation glued to the guess: "Haha, fair enough", "Plant: beat that"
+BAD_BANTER_FORMAT = re.compile(r"^\s*([A-Za-z]+)[,:;.\-!?]+\s+(.+?)\s*$")
 # conversational declines between rounds / in lobby (do not auto-start a round as a guess)
 DECLINE_WORDS = frozenset({"no", "nope", "nah", "done", "stop", "pass", "later"})
 # bare single-word commands that become normal guesses during an active round when they fit the board length
@@ -1053,7 +1055,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
     if cmd in ("leave_phrase", "leave_direct") and not in_room:
         return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)  # not in a room: chatter
     if cmd == "guess_note" and not in_room:
-        return finish({"status": "ignored", "message": "", "renders": []}, chat, cmd)
+        nudge = _solo_guess_note_nudge(chat, word)
+        return finish(nudge or {"status": "ignored", "message": "", "renders": []}, chat, cmd)
     if cmd == "ask_new_game" and not in_room:
         return finish(shared.ask_new_game(word), chat, cmd)
     if cmd in ("stay", "stay_direct") and not in_room:
@@ -1246,6 +1249,61 @@ def _tag_leave(text: str, cmd: str) -> str:
     return cmd
 
 
+ONE_WORD_NUDGE = "Send one word to guess."
+SPACE_BANTER_NUDGE = "Use a space after your guess for banter (like PLANT beat that), or send one word to guess."
+
+
+def _looks_like_guess(first: str, length: int | None) -> bool:
+    """The first word could be a guess on this board: a listed word that fits the board length."""
+    return bool(length) and rules.is_word(first) and len(first) <= int(length)
+
+
+def _solo_guess_note_nudge(chat: str, word: str | None) -> dict | None:
+    """'WORD note' during an active vs. Bot round (always 1-on-1): nudge instead of dead air.
+    Plain solo stays quiet: solo can run in group chats where multi-word messages are just talk."""
+    first = (word or "").partition(" ")[0]
+    with locked_chat(chat) as st:
+        g = game.active_game(st)
+        if not game.is_bot_game(g):
+            return None
+        length = len(g["secret"])
+    if not _looks_like_guess(first, length):
+        return None
+    return {"status": "one_word_only", "message": ONE_WORD_NUDGE, "renders": []}
+
+
+def _bad_banter_format(text: str, chat: str) -> dict | None:
+    """'WORD, note' during an active round. Returns a one-line nudge, or None to stay quiet (ignored)."""
+    m = BAD_BANTER_FORMAT.match(text or "")
+    if not m or (text or "").rstrip().endswith("?"):
+        return None  # questions like "hey, did it start?" are chat, not guess-plus-banter
+    first = m.group(1)
+    if shared.current_room(chat) is not None:
+        try:
+            _, body, _alt = shared._act(chat, "state", sync_name=False)
+        except shared.ServerError:
+            return None
+        if body is None or body["state"].get("status") != "active":
+            return None
+        if not _looks_like_guess(first, body["state"].get("length")):
+            return None
+        try:
+            if shared._shown(chat) != shared._fingerprint(body["state"]):
+                return None  # a missed board is waiting: stay quiet so the catch-up board is shown instead
+        except Exception:
+            pass
+        if not chat_banter(chat):
+            return {"status": "banter_off", "message": BANTER_OFF_NOTICE, "renders": []}
+        return {"status": "bad_banter_format", "message": SPACE_BANTER_NUDGE, "renders": []}
+    first_word = first
+    with locked_chat(chat) as st:
+        g = game.active_game(st)
+        length = len(g["secret"]) if g else None
+    if not _looks_like_guess(first_word, length):
+        return None
+    return {"status": "one_word_only", "message": ONE_WORD_NUDGE, "renders": []}
+
+
 def say(text: str, chat: str, player: str | None, now: float | None = None, msg_id: str | None = None) -> dict:
     """Route one chat message through Nota (commands, guesses, or active-round guess + note)."""
     parsed = parse(text)
@@ -1259,7 +1317,8 @@ def say(text: str, chat: str, player: str | None, now: float | None = None, msg_
             out = run("guess_note", chat, player, f"{gn[0]} {gn[1]}", now, msg_id)
         else:
             cmd = "say"
-            out = finish({"status": "ignored", "message": "", "renders": []}, chat, "say")
+            nudge = _bad_banter_format(text, chat)
+            out = finish(nudge or {"status": "ignored", "message": "", "renders": []}, chat, "say")
     # update notice: only on this player's own chat message, and only when a game starts, is joined, or ends
     return updates.maybe_notify(chat, cmd, out, now)
 

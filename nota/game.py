@@ -422,9 +422,9 @@ def new_bot_game(state: dict, player: str, now: float, difficulty: str = "sharp"
     tier_label = bot_mod.DIFFICULTY_LABELS[tier]
     header = f"vs. {bot_name} ({tier_label}) \u00b7 {len(word)} letters. You go first."
     if banter:
-        line = bot_mod.bot_banter(tier, "opening", rng=rng)
+        line = bot_mod.bot_banter(tier, "opening", rng=rng, avoid=state.get("last_bot_banter"))
         if line:
-            g["last_banter"] = line
+            state["last_bot_banter"] = line
         msg = f"{header}\n{line}" if line else header
     else:
         msg = header
@@ -479,9 +479,9 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
         _archive(state, g)
         head = f"You called it: {word}! ({guesses} guess{'es' if guesses != 1 else ''})"
         if banter:
-            line = bot_mod.bot_banter(tier, "human_win", rng=rng, avoid=g.get("last_banter"))
+            line = bot_mod.bot_banter(tier, "human_win", rng=rng, avoid=state.get("last_bot_banter"))
             if line:
-                g["last_banter"] = line
+                state["last_bot_banter"] = line
             msg = f"{head}\n{line}" if line else head
         else:
             msg = head
@@ -519,9 +519,9 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
         _archive(state, g)
         head = f"{bot_name} called it: {bot_word}! ({guesses} guess{'es' if guesses != 1 else ''})"
         if banter:
-            line = bot_mod.bot_banter(tier, "bot_win", rng=rng, avoid=g.get("last_banter"))
+            line = bot_mod.bot_banter(tier, "bot_win", rng=rng, avoid=state.get("last_bot_banter"))
             if line:
-                g["last_banter"] = line
+                state["last_bot_banter"] = line
             msg = f"{head}\n{line}" if line else head
         else:
             msg = head
@@ -537,14 +537,8 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
             "renders": [bot_board_spec(state, g, your_turn=False)],
         }
 
-    # 4. Round continues: human's turn again, key-moment banter only
-    moment = bot_mod.detect_turn_moment(len(secret), (a, b), (ba, bb))
-    if banter and moment:
-        msg = bot_mod.bot_banter(tier, moment, rng=rng, avoid=g.get("last_banter"))
-        if msg:
-            g["last_banter"] = msg
-    else:
-        msg = ""
+    # 4. Round continues: human's turn again. No mid-round banter: just the clean board.
+    msg = ""
     return {
         "status": "wrong_call" if kind == "call" else "probed",
         "mode": "bot",
@@ -554,7 +548,7 @@ def bot_guess(state: dict, player: str, raw: str, now: float,
         "bot_guess": bot_word,
         "bot_a": ba,
         "bot_b": bb,
-        "banter_moment": moment if (banter and moment) else None,
+        "banter_moment": None,
         "message": msg,
         "renders": [bot_board_spec(state, g, your_turn=True)],
     }

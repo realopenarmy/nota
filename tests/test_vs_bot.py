@@ -545,24 +545,32 @@ def test_bot_banter_never_repeats_last_line_back_to_back():
                     assert bot.bot_banter(tier, moment, random.Random(s), avoid=last) != last
 
 
-def test_bot_game_tracks_last_banter_and_avoids_repeats():
+def test_bot_game_tracks_last_banter_and_avoids_repeats_across_rounds():
     chat = "banter-track"
     start = cli.run("vs_bot", chat, "@alex", '{"difficulty": "casual", "length": "5"}',
                     now=1000.0, secret="QUEEN", seed=3)
     with locked_chat(chat) as st:
-        opening = st["game"].get("last_banter")
+        opening = st.get("last_bot_banter")
     assert opening and opening in start["message"]
-    said = [opening]
+    # Mid-round turns never carry bot banter: just the clean board
     t = 1001.0
-    for w in ("STOMP", "FUZZY", "BAKER", "CIVIC", "MUMMY", "PUPPY", "VIVID", "RADAR"):
+    for w in ("STOMP", "FUZZY", "BAKER", "CIVIC"):
         r = cli.run("guess", chat, "@alex", w, now=t, seed=int(t), bot_delay=0.0)
         t += 1
         if r["status"] == "won":
             break
-        if r.get("message"):
-            said.append(r["message"])
+        assert r["message"] == ""
+        assert r["banter_moment"] is None
+        assert r["image"]
+    # End the round, then rematch: the new opening never repeats the previous banter line
+    cli.say("vote cancel", chat, "@alex", now=t + 1)
+    with locked_chat(chat) as st:
+        prev = st.get("last_bot_banter")
+    for i in range(12):
+        nxt = cli.say("rematch", chat, "@alex", now=t + 10 + i)
+        assert nxt["status"] == "started"
         with locked_chat(chat) as st:
-            if game.active_game(st):
-                assert st["game"].get("last_banter") == said[-1]
-    for a, b in zip(said, said[1:]):
-        assert a != b
+            cur = st.get("last_bot_banter")
+        assert cur and cur != prev
+        prev = cur
+        cli.say("vote cancel", chat, "@alex", now=t + 10.5 + i)
