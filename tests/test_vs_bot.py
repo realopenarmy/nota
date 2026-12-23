@@ -394,3 +394,8 @@ def test_vs_bot_host_player_displays_as_you():
     with store.locked_chat("host-label") as st2:
         rows = st2["game"]["probes"] if st2.get("game") else st2["history"][-1]["probes"]
         assert rows[0]["player"] == "You"
+
+
+def test_no_game_mentions_all_three_modes():
+    msg = game.no_game()["message"].lower()
+    assert "new game" in msg and "vs bot" in msg and "new shared game" in msg

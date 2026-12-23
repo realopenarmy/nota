@@ -108,7 +108,7 @@ def _start(state, player, now, rng, secret, prefix, length: int | None = None) -
 
 
 def no_game() -> dict:
-    return {"status": "no_game", "message": "No game right now. Type new game to start one.", "renders": []}
+    return {"status": "no_game", "message": "No game right now. Type new game, vs bot, or new shared game to start.", "renders": []}
 
 
 def _check_word(word: str, n: int) -> str | None:
@@ -220,7 +220,7 @@ def board(state: dict) -> dict:
         if last:
             how = f"won by {last['winner']}" if last["status"] == "won" else "cancelled by vote"
             tail = f" Last word was {last['secret']}, {how}."
-        return {"status": "no_game", "message": f"No game right now.{tail} Type new game to start one.",
+        return {"status": "no_game", "message": f"No game right now.{tail} Type new game, vs bot, or new shared game to start.",
                 "renders": []}
     spec = bot_board_spec(state, g, your_turn=True) if is_bot_game(g) else board_spec(state, g)
     return {"status": "board", "message": f"{status_line(g)}.", "renders": [spec]}
