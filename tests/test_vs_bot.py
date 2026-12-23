@@ -399,3 +399,28 @@ def test_vs_bot_host_player_displays_as_you():
 def test_no_game_mentions_all_three_modes():
     msg = game.no_game()["message"].lower()
     assert "new game" in msg and "vs bot" in msg and "new shared game" in msg
+
+
+def test_vs_bot_random_length_defaults_to_4_to_6_and_explicit_7_works():
+    seen_lens = set()
+    for i in range(25):
+        res = cli.run("vs_bot", f"bot-len-{i}", "You", '{"difficulty": "sharp"}', msg_id=f"m{i}", seed=100 + i)
+        assert res["status"] == "started"
+        assert res["length"] in (4, 5, 6)
+        seen_lens.add(res["length"])
+    assert len(seen_lens) >= 2
+
+    res7 = cli.run("vs_bot", "bot-len-explicit-7", "You", '{"difficulty": "sharp", "length": "7"}', msg_id="m7", seed=77)
+    assert res7["status"] == "started"
+    assert res7["length"] == 7
+
+
+def test_vs_bot_7_letter_softening_keeps_ruthless_surgical_and_fair():
+    # After STRONG (2-0) and READERS (5-4), only 1 common 7-letter word (REPAIRS) remains.
+    rows = [("STRONG", 2, 0), ("READERS", 5, 4)]
+    # Ruthless always calls immediately
+    assert bot.choose_bot_guess(7, rows, "ruthless", random.Random(1)) == "REPAIRS"
+    # Sharp softens early 7-letter snipes across seeds (sometimes probes, sometimes calls)
+    sharp_picks = {bot.choose_bot_guess(7, rows, "sharp", random.Random(s)) for s in range(30)}
+    assert "REPAIRS" in sharp_picks
+    assert len(sharp_picks) > 1

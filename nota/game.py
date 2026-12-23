@@ -388,7 +388,8 @@ def new_bot_game(state: dict, player: str, now: float, difficulty: str = "sharp"
     family_on = bool(state.get("family"))
     recent = {h["secret"] for h in state["history"][-RECENT_SECRETS:]}
     avoid = recent | rules.family_blocklist() if family_on else recent
-    word = rules.normalize(secret) if secret else rules.pick_secret(rng, avoid, length=n)
+    bot_len = n if n is not None else (rng or random).choice((4, 5, 6))
+    word = rules.normalize(secret) if secret else rules.pick_secret(rng, avoid, length=bot_len)
     state["game_seq"] = state.get("game_seq", 0) + 1
     human = _bot_human_label(player)
     bot_name = bot_mod.BOT_NAME

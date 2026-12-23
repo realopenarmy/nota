@@ -208,7 +208,8 @@ def choose_bot_guess(
         # Picks common words (full-length or shorter probes), plays loosely and leaves
         # natural openings in the endgame so the human feels rewarded for reading the board.
         if nc == 1:
-            if len(shorter) > 0 and r.random() < 0.45:
+            probe_chance = 0.70 if (secret_length >= 7 and len(rows) <= 3) else 0.45
+            if len(shorter) > 0 and r.random() < probe_chance:
                 return words[int(r.choice(shorter.tolist()))]
             return words[int(cands[0])]
         if nc <= 4:
@@ -220,6 +221,13 @@ def choose_bot_guess(
         return words[int(r.choice(cands.tolist()))]
 
     if nc == 1:
+        # On 7+ letter boards, the common-word pool is sparse enough that a lucky
+        # early clue can collapse to 1 common word while dozens of valid English
+        # words still fit. Let Sharp take one natural probe on early turns instead
+        # of feeling like a database; Ruthless always calls immediately.
+        if tier == "sharp" and secret_length >= 7 and len(rows) <= 3 and len(shorter) > 0:
+            if r.random() < 0.55:
+                return words[int(r.choice(shorter.tolist()))]
         return words[int(cands[0])]
 
     if tier == "sharp":
