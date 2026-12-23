@@ -99,6 +99,7 @@ def _start(state, player, now, rng, secret, prefix, length: int | None = None) -
     game = {"id": f"g{state['game_seq']}", "secret": word, "status": "active", "started_at": now,
             "started_by": player, "probes": [], "activity": {}, "votes": {}}
     state["game"] = game
+    state["last_mode"] = "solo"
     n = len(word)
     art = "an" if n in (8, 11, 18) else "a"
     hint = f" {HELP_HINT}" if state.get("game_seq") == 1 else ""
@@ -221,21 +222,43 @@ def board(state: dict) -> dict:
             tail = f" Last word was {last['secret']}, {how}."
         return {"status": "no_game", "message": f"No game right now.{tail} Type new game to start one.",
                 "renders": []}
-    return {"status": "board", "message": f"{status_line(g)}.", "renders": [board_spec(state, g)]}
+    spec = bot_board_spec(state, g, your_turn=True) if is_bot_game(g) else board_spec(state, g)
+    return {"status": "board", "message": f"{status_line(g)}.", "renders": [spec]}
 
 
 def scores(state: dict) -> dict:
     lb = state["leaderboard"]
-    if not lb:
+    bs = state.get("bot_scores") or {}
+    bot_total = bs.get("wins", 0) + bs.get("losses", 0)
+    if not lb and not bot_total:
         return {"status": "scores", "message": "No scores yet. Win a game to get on the board.",
-                "leaderboard": [], "renders": []}
-    # 1 point per win: rank by wins and show points = wins, so points saved under the old
-    # 3-per-letter + 10 scoring don't linger. Old state files load unchanged.
-    rows = sorted(lb.items(), key=lambda kv: (-kv[1]["wins"], kv[0].lower()))
-    lines = [f"{i}. {p}  {v['wins']} {'pt' if v['wins'] == 1 else 'pts'} \u00b7 {v['wins']} win{'s' if v['wins'] != 1 else ''}"
-             for i, (p, v) in enumerate(rows, 1)]
-    return {"status": "scores", "message": "Scores\n" + "\n".join(lines),
-            "leaderboard": [{"player": p, "points": v["wins"], "wins": v["wins"]} for p, v in rows], "renders": []}
+                "leaderboard": [], "bot_scores": {"wins": 0, "losses": 0, "by_tier": {}}, "renders": []}
+    parts: list[str] = []
+    lb_out: list[dict] = []
+    if lb:
+        # 1 point per win: rank by wins and show points = wins, so points saved under the old
+        # 3-per-letter + 10 scoring don't linger. Old state files load unchanged.
+        rows = sorted(lb.items(), key=lambda kv: (-kv[1]["wins"], kv[0].lower()))
+        lines = [f"{i}. {p}  {v['wins']} {'pt' if v['wins'] == 1 else 'pts'} \u00b7 {v['wins']} win{'s' if v['wins'] != 1 else ''}"
+                 for i, (p, v) in enumerate(rows, 1)]
+        parts.append("Scores\n" + "\n".join(lines))
+        lb_out = [{"player": p, "points": v["wins"], "wins": v["wins"]} for p, v in rows]
+    if bot_total:
+        w, l = bs.get("wins", 0), bs.get("losses", 0)
+        tier_bits = []
+        for tkey, tlabel in (("casual", "Casual"), ("sharp", "Sharp"), ("ruthless", "Ruthless")):
+            tr = (bs.get("by_tier") or {}).get(tkey)
+            if tr and (tr.get("wins", 0) + tr.get("losses", 0)) > 0:
+                tier_bits.append(f"{tlabel} {tr.get('wins', 0)}-{tr.get('losses', 0)}")
+        detail = f" ({', '.join(tier_bits)})" if tier_bits else ""
+        parts.append(f"vs. Grok Bot: {w}-{l}{detail}")
+    return {
+        "status": "scores",
+        "message": "\n".join(parts),
+        "leaderboard": lb_out,
+        "bot_scores": {"wins": bs.get("wins", 0), "losses": bs.get("losses", 0), "by_tier": bs.get("by_tier", {})},
+        "renders": [],
+    }
 
 
 RULES_TEXT = """Nota rules
@@ -248,6 +271,7 @@ HELP_HINT = "Type help for commands."
 HELP_TEXT = (
     "In a shared room you get one guess per turn, then the turn passes: any word up to the board's length is a clue, a full-length word is your call. In a solo game guess as often as you like.\n"
     "new game 5: start a solo game (3–10 letters)\n"
+    "vs bot [casual|sharp|ruthless] [5]: play against Grok Bot\n"
     "start 5: or play a word once a friend joins (1-min turns)\n"
     "invite @handle · join CODE · invites: invite, join, or list invites\n"
     "board · banter off / banter on · dark mode · guide · vote cancel / cancel · report a problem · help\n"
@@ -287,3 +311,267 @@ def guide() -> dict:
     if not pdf.is_file():
         return {"status": "error", "message": GUIDE_MISSING, "renders": [], "files": []}
     return {"status": "guide", "message": GUIDE_MESSAGE, "renders": [], "files": [str(pdf.resolve())]}
+
+
+# ---------- vs. Bot mode ----------
+
+BOT_REMATCH_BUTTONS = [
+    {"label": "Rematch", "value": "rematch"},
+    {"label": "Not now", "value": "not now"},
+]
+
+
+def is_bot_game(g: dict | None) -> bool:
+    return bool(g and g.get("mode") == "bot")
+
+
+def bot_board_spec(state: dict, game: dict, your_turn: bool = True) -> dict:
+    from . import bot as bot_mod
+    human = game.get("human") or game.get("started_by") or "You"
+    bot_name = game.get("bot") or bot_mod.BOT_NAME
+    color_for(state, human)
+    color_for(state, bot_name)
+    tier_label = bot_mod.DIFFICULTY_LABELS.get(game.get("difficulty", "sharp"), "Sharp")
+    return {
+        "kind": "board",
+        "game": game["id"],
+        "length": len(game["secret"]),
+        "header_label": f"vs. {bot_name} \u00b7 {tier_label}",
+        "players": [
+            {"name": human, "color": state["colors"][human], "turn": your_turn},
+            {"name": bot_name, "color": state["colors"][bot_name], "turn": not your_turn},
+        ],
+        "your_turn": your_turn,
+        "hint": "type any word  \u00b7  stop the game",
+        "rows": [
+            {"player": p["player"], "word": p["word"], "a": p["a"], "b": p["b"], "kind": p["kind"],
+             "color": state["colors"].get(p["player"], PALETTE[0])}
+            for p in game["probes"]
+        ],
+    }
+
+
+def _record_bot_result(state: dict, difficulty: str, human_won: bool) -> None:
+    bs = state.setdefault("bot_scores", {"wins": 0, "losses": 0, "by_tier": {}})
+    key = "wins" if human_won else "losses"
+    bs[key] = bs.get(key, 0) + 1
+    by_tier = bs.setdefault("by_tier", {})
+    trec = by_tier.setdefault(difficulty, {"wins": 0, "losses": 0})
+    trec[key] = trec.get(key, 0) + 1
+
+
+def new_bot_game(state: dict, player: str, now: float, difficulty: str = "sharp",
+                 rng: random.Random | None = None, secret: str | None = None,
+                 length: int | str | None = None, banter: bool = True) -> dict:
+    from . import bot as bot_mod
+    g = active_game(state)
+    if g:
+        spec = bot_board_spec(state, g, your_turn=True) if is_bot_game(g) else board_spec(state, g)
+        return {"status": "game_active",
+                "message": f"A game is going ({status_line(g)}). Keep guessing, or type stop the game.",
+                "renders": [spec]}
+    n, err = rules.requested_length(length)
+    if err:
+        return {"status": "rejected", "message": err, "renders": []}
+    try:
+        tier = bot_mod.normalize_difficulty(difficulty)
+    except ValueError as e:
+        return {"status": "rejected", "message": str(e), "renders": []}
+
+    family_on = bool(state.get("family"))
+    recent = {h["secret"] for h in state["history"][-RECENT_SECRETS:]}
+    avoid = recent | rules.family_blocklist() if family_on else recent
+    word = rules.normalize(secret) if secret else rules.pick_secret(rng, avoid, length=n)
+    state["game_seq"] = state.get("game_seq", 0) + 1
+    bot_name = bot_mod.BOT_NAME
+    color_for(state, player)
+    color_for(state, bot_name)
+    g = {
+        "id": f"g{state['game_seq']}",
+        "mode": "bot",
+        "difficulty": tier,
+        "secret": word,
+        "status": "active",
+        "started_at": now,
+        "started_by": player,
+        "human": player,
+        "bot": bot_name,
+        "family": family_on,
+        "probes": [],
+        "activity": {player: now},
+        "votes": {},
+    }
+    state["game"] = g
+    state["last_mode"] = "bot"
+    state["last_bot_difficulty"] = tier
+    state["last_bot_length"] = n
+    tier_label = bot_mod.DIFFICULTY_LABELS[tier]
+    header = f"vs. {bot_name} ({tier_label}) \u00b7 {len(word)} letters. You go first."
+    if banter:
+        line = bot_mod.bot_banter(tier, "opening", rng=rng)
+        msg = f"{header}\n{line}" if line else header
+    else:
+        msg = header
+    return {
+        "status": "started",
+        "mode": "bot",
+        "difficulty": tier,
+        "length": len(word),
+        "message": msg,
+        "renders": [bot_board_spec(state, g, your_turn=True)],
+    }
+
+
+def bot_guess(state: dict, player: str, raw: str, now: float,
+              rng: random.Random | None = None, banter: bool = True,
+              think_delay: float = 0.0) -> dict:
+    import time as _time
+    from . import bot as bot_mod
+
+    g = active_game(state)
+    if not g or not is_bot_game(g):
+        return no_game()
+    word = rules.normalize(raw)
+    secret = g["secret"]
+    err = _check_word(word, len(secret))
+    if err:
+        return {"status": "rejected", "message": err, "renders": []}
+    if g.get("family") and word in rules.family_blocklist():
+        return {"status": "rejected", "message": "Family mode is on, so that word isn't allowed.", "renders": []}
+
+    dup = next((p for p in g["probes"] if p["word"] == word), None)
+    if dup:
+        a, b = rules.clue(secret, word)
+        who = "you" if dup["player"] == player else dup["player"]
+        return {"status": "repeat", "message": f"{word} was already tried by {who}: {pair(a, b)}.", "renders": []}
+
+    human = g.get("human") or player
+    bot_name = g.get("bot") or bot_mod.BOT_NAME
+    tier = g.get("difficulty", "sharp")
+    color_for(state, human)
+    color_for(state, bot_name)
+    g["activity"][human] = now
+
+    a, b = rules.clue(secret, word)
+    kind = "call" if len(word) == len(secret) else "probe"
+    g["probes"].append({"player": human, "word": word, "a": a, "b": b, "kind": kind, "t": now})
+
+    # 1. Human solves it immediately
+    if word == secret:
+        guesses = len(g["probes"])
+        g.update(status="won", winner=human, points=1, ended_at=now)
+        _record_bot_result(state, tier, human_won=True)
+        _archive(state, g)
+        head = f"You called it: {word}! ({guesses} guess{'es' if guesses != 1 else ''})"
+        if banter:
+            line = bot_mod.bot_banter(tier, "human_win", rng=rng)
+            msg = f"{head}\n{line}" if line else head
+        else:
+            msg = head
+        return {
+            "status": "won",
+            "mode": "bot",
+            "difficulty": tier,
+            "word": word,
+            "winner": human,
+            "message": msg,
+            "buttons": list(BOT_REMATCH_BUTTONS),
+            "renders": [bot_board_spec(state, g, your_turn=False)],
+        }
+
+    # 2. Grok Bot thinks briefly, then plays using ONLY public board rows
+    if think_delay > 0:
+        _time.sleep(think_delay)
+    public_rows = [(p["word"], p["a"], p["b"]) for p in g["probes"]]
+    bot_word = bot_mod.choose_bot_guess(
+        len(secret),
+        public_rows,
+        tier,
+        rng=rng,
+        family=bool(g.get("family")),
+    )
+    ba, bb = rules.clue(secret, bot_word)
+    bkind = "call" if len(bot_word) == len(secret) else "probe"
+    g["probes"].append({"player": bot_name, "word": bot_word, "a": ba, "b": bb, "kind": bkind, "t": now})
+
+    # 3. Grok Bot solves it
+    if bot_word == secret:
+        guesses = len(g["probes"])
+        g.update(status="won", winner=bot_name, points=1, ended_at=now)
+        _record_bot_result(state, tier, human_won=False)
+        _archive(state, g)
+        head = f"{bot_name} called it: {bot_word}! ({guesses} guess{'es' if guesses != 1 else ''})"
+        if banter:
+            line = bot_mod.bot_banter(tier, "bot_win", rng=rng)
+            msg = f"{head}\n{line}" if line else head
+        else:
+            msg = head
+        return {
+            "status": "won",
+            "mode": "bot",
+            "difficulty": tier,
+            "word": bot_word,
+            "winner": bot_name,
+            "bot_guess": bot_word,
+            "message": msg,
+            "buttons": list(BOT_REMATCH_BUTTONS),
+            "renders": [bot_board_spec(state, g, your_turn=False)],
+        }
+
+    # 4. Round continues: human's turn again, key-moment banter only
+    moment = bot_mod.detect_turn_moment(len(secret), (a, b), (ba, bb))
+    if banter and moment:
+        msg = bot_mod.bot_banter(tier, moment, rng=rng)
+    else:
+        msg = ""
+    return {
+        "status": "wrong_call" if kind == "call" else "probed",
+        "mode": "bot",
+        "difficulty": tier,
+        "a": a,
+        "b": b,
+        "bot_guess": bot_word,
+        "bot_a": ba,
+        "bot_b": bb,
+        "banter_moment": moment if (banter and moment) else None,
+        "message": msg,
+        "renders": [bot_board_spec(state, g, your_turn=True)],
+    }
+
+
+def cancel_bot_game(state: dict, player: str, now: float) -> dict:
+    g = active_game(state)
+    if not g or not is_bot_game(g):
+        return no_game()
+    word = g["secret"]
+    g.update(status="cancelled", ended_at=now)
+    _archive(state, g)
+    probes = len(g["probes"])
+    card = {
+        "kind": "cancelled",
+        "game": g["id"],
+        "word": word,
+        "votes": 1,
+        "active": 1,
+        "probes": probes,
+        "note": "Type rematch or vs bot to play again.",
+        "hint": "type rematch or vs bot to play again",
+    }
+    return {
+        "status": "cancelled",
+        "mode": "bot",
+        "difficulty": g.get("difficulty", "sharp"),
+        "word": word,
+        "message": f"Round ended. The word was {word}.",
+        "buttons": list(BOT_REMATCH_BUTTONS),
+        "renders": [card],
+    }
+
+
+def set_family(state: dict, on: bool) -> dict:
+    state["family"] = bool(on)
+    g = active_game(state)
+    if g and is_bot_game(g):
+        g["family"] = bool(on)
+    msg = "Family mode is on for this chat." if on else "Family mode is off for this chat."
+    return {"status": "family_set", "family": bool(on), "message": msg, "renders": []}

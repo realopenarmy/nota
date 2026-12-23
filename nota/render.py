@@ -309,7 +309,7 @@ CX = BIND + (W - BIND) / 2  # optical centre of the page, right of the binding
 
 
 def _header(img, length: int | None, sub: str | None = "Shorter words are fine", y0=110, room: str | None = None,
-           cx: float | None = None):
+           cx: float | None = None, header_label: str | None = None):
     cx = CX if cx is None else cx
     tf = title_font(96)
     tw = tf.getlength("Nota") / S
@@ -321,8 +321,9 @@ def _header(img, length: int | None, sub: str | None = "Shorter words are fine",
         len_text = f"{length} LETTERS"
         len_font = serif(26, "Bold")
         len_tr = 3.2
-        if room:
-            room_text = f"  \u00b7  ROOM {room}"
+        right_label = f"ROOM {room}" if room else header_label
+        if right_label:
+            room_text = f"  \u00b7  {right_label}"
             room_font = serif(20, "Semibold")
             room_tr = 3.0
             d_hdr = ImageDraw.Draw(img)
@@ -631,7 +632,8 @@ def render_board(spec: dict, path: Path) -> Path:
     shown = rows[k:]
     img = _paper(h, w)
     players = spec.get("players")
-    _header(img, n, None if players else "Shorter words are fine", room=spec.get("room"), cx=cx)
+    _header(img, n, None if players else "Shorter words are fine", room=spec.get("room"), cx=cx,
+            header_label=spec.get("header_label"))
     if players:
         _players_strip(img, players, 236, w=w, bind=bind, cx=cx)
         if spec.get("your_turn"):

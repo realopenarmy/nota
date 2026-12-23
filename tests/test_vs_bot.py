@@ -1,0 +1,381 @@
+"""Tests for Nota Play vs Bot (vs. Bot) mode."""
+from __future__ import annotations
+
+import inspect
+import random
+from pathlib import Path
+
+import pytest
+
+from nota import bot, cli, game, render, rules
+from nota.store import locked_chat
+
+
+# ---------- 1. Fair-play secret isolation & solver guarantees ----------
+
+def test_bot_module_has_no_store_access_and_narrow_signature():
+    src = Path(bot.__file__).read_text()
+    assert "from . import store" not in src
+    assert "import store" not in src
+    sig = inspect.signature(bot.choose_bot_guess)
+    params = list(sig.parameters.keys())
+    assert "secret" not in params
+    assert "state" not in params
+    assert "game" not in params
+    assert params[:4] == ["secret_length", "rows", "difficulty", "rng"]
+
+
+@pytest.mark.parametrize("tier", bot.DIFFICULTIES)
+def test_fair_play_secret_swap_produces_identical_guess(tier):
+    """Identical public board behind two different consistent secrets MUST produce the exact same guess."""
+    # Both WATER and LATER give identical clues against PLANT? Let's find two consistent 5-letter secrets.
+    s1, s2 = "WATER", "LATER"
+    probe = "STONE"
+    c1 = rules.clue(s1, probe)
+    c2 = rules.clue(s2, probe)
+    assert c1 == c2, f"Expected same clue for {s1} and {s2} vs {probe}"
+
+    rows = [(probe, c1[0], c1[1])]
+    g1 = bot.choose_bot_guess(5, rows, tier, random.Random(12345))
+    g2 = bot.choose_bot_guess(5, rows, tier, random.Random(12345))
+    assert g1 == g2
+
+    # End-to-end through game.bot_guess with swapped secrets in two separate chats
+    r1 = cli.run("vs_bot", "fp-chat-1", "@alex", '{"difficulty": "' + tier + '", "length": "5"}',
+                 now=1000.0, secret=s1, seed=99)
+    r2 = cli.run("vs_bot", "fp-chat-2", "@alex", '{"difficulty": "' + tier + '", "length": "5"}',
+                 now=1000.0, secret=s2, seed=99)
+    assert r1["status"] == "started" and r2["status"] == "started"
+
+    t1 = cli.run("guess", "fp-chat-1", "@alex", probe, now=1005.0, seed=777, bot_delay=0.0)
+    t2 = cli.run("guess", "fp-chat-2", "@alex", probe, now=1005.0, seed=777, bot_delay=0.0)
+    assert t1["bot_guess"] == t2["bot_guess"]
+
+
+@pytest.mark.parametrize("tier", bot.DIFFICULTIES)
+def test_common_words_only_and_never_repeats(tier):
+    common = set(rules.secret_words())
+    secret = "GARDEN"
+    rows: list[tuple[str, int, int]] = [("PLANT", *rules.clue(secret, "PLANT"))]
+    rng = random.Random(42)
+    tried = {"PLANT"}
+    for _ in range(5):
+        g = bot.choose_bot_guess(len(secret), rows, tier, rng)
+        assert g in common
+        assert len(g) <= len(secret)
+        assert g not in tried
+        tried.add(g)
+        if g == secret:
+            break
+        rows.append((g, *rules.clue(secret, g)))
+
+
+def test_shorter_probes_allowed_on_all_three_tiers():
+    """All three tiers can legally play words shorter than the secret length from words_secret.txt."""
+    common = set(rules.secret_words())
+    for tier in bot.DIFFICULTIES:
+        saw_shorter = False
+        rng = random.Random(2026)
+        for trial in range(40):
+            secret_len = 6
+            # Provide 1-2 rows so all tiers evaluate mid-game boards
+            s = rng.choice([w for w in rules.secret_words() if len(w) == secret_len])
+            opener = rng.choice([w for w in rules.secret_words() if len(w) == secret_len and w != s])
+            rows = [(opener, *rules.clue(s, opener))]
+            g = bot.choose_bot_guess(secret_len, rows, tier, rng)
+            assert g in common and len(g) <= secret_len
+            if len(g) < secret_len:
+                saw_shorter = True
+                break
+        if tier == "sharp":
+            # Sharp prefers full-length words often, so check over a slightly wider board sample
+            if not saw_shorter:
+                for trial in range(120):
+                    s = rng.choice([w for w in rules.secret_words() if len(w) == 7])
+                    opener = rng.choice([w for w in rules.secret_words() if len(w) == 7 and w != s])
+                    rows = [(opener, *rules.clue(s, opener))]
+                    g = bot.choose_bot_guess(7, rows, tier, rng)
+                    assert g in common and len(g) <= 7
+                    if len(g) < 7:
+                        saw_shorter = True
+                        break
+        assert saw_shorter, f"Expected {tier} to occasionally use shorter probes"
+
+
+def test_ruthless_calls_when_two_candidates_remain():
+    """When exactly 2 candidates remain, Ruthless MUST call one rather than hand the win to the human."""
+    # Find a board state with exactly 2 candidates for 5-letter words
+    cands, _ = bot.public_candidates(5, [("PLANT", 2, 1), ("STARE", 3, 2)])
+    # Construct a synthetic 2-candidate board using two words that share clues against a few probes
+    words5 = [w for w in rules.secret_words() if len(w) == 5]
+    # Use a deterministic search for a 2-candidate board
+    rng = random.Random(7)
+    rows = None
+    two_cands = None
+    for _ in range(200):
+        s = rng.choice(words5)
+        cur = []
+        for _step in range(5):
+            g = rng.choice(words5)
+            if g == s:
+                continue
+            cur.append((g, *rules.clue(s, g)))
+            cs, _ = bot.public_candidates(5, cur)
+            if len(cs) == 2:
+                rows = cur
+                two_cands = {rules.secret_words()[int(i)] for i in cs}
+                break
+        if rows:
+            break
+    assert rows is not None and two_cands is not None
+    pick = bot.choose_bot_guess(5, rows, "ruthless", random.Random(1))
+    assert pick in two_cands
+
+
+def test_family_mode_blocks_crude_words():
+    blocked = rules.family_blocklist()
+    assert len(blocked) > 0
+    r = cli.say("family on", "fam-bot", "@alex", now=1000.0)
+    assert r["status"] == "family_set" and r["family"] is True
+    r = cli.run("vs_bot", "fam-bot", "@alex", '{"difficulty": "casual", "length": "4"}',
+                now=1001.0, secret="WORD", seed=1)
+    assert r["status"] == "started"
+    # Pick a 4-letter word from the blocklist that is also a valid word
+    bad = next((w for w in sorted(blocked) if len(w) == 4 and rules.is_word(w)), None)
+    if bad:
+        rej = cli.say(bad, "fam-bot", "@alex", now=1002.0)
+        assert rej["status"] == "rejected"
+        assert "Family mode" in rej["message"]
+    # Bot guess with family=True never returns a blocked word
+    g = bot.choose_bot_guess(4, [], "casual", random.Random(5), family=True)
+    assert g not in blocked
+
+
+# ---------- 2. Command parsing & 3-button difficulty prompt ----------
+
+@pytest.mark.parametrize("phrase", [
+    "vs bot",
+    "vs. bot",
+    "play vs bot",
+    "play vs. bot",
+    "vs grok bot",
+    "play vs grok bot",
+])
+def test_bare_vs_bot_aliases_prompt_three_tiers(phrase):
+    r = cli.say(phrase, f"chat-{phrase}", "@alex", now=1000.0)
+    assert r["status"] == "choose_difficulty"
+    labels = [b["label"] for b in r["buttons"]]
+    values = [b["value"] for b in r["buttons"]]
+    assert labels == ["Casual", "Sharp", "Ruthless"]
+    assert values == ["vs bot casual", "vs bot sharp", "vs bot ruthless"]
+    assert chr(0x2014) not in r["message"]
+
+
+def test_vs_bot_with_length_preserves_length_in_buttons():
+    r = cli.say("vs bot 5", "chat-len5", "@alex", now=1000.0)
+    assert r["status"] == "choose_difficulty"
+    assert [b["value"] for b in r["buttons"]] == [
+        "vs bot casual 5",
+        "vs bot sharp 5",
+        "vs bot ruthless 5",
+    ]
+
+
+@pytest.mark.parametrize("phrase,exp_tier,exp_len", [
+    ("vs bot casual", "casual", None),
+    ("vs bot sharp", "sharp", None),
+    ("vs bot ruthless", "ruthless", None),
+    ("vs. bot sharp 5", "sharp", 5),
+    ("vs bot 5 sharp", "sharp", 5),
+    ("play vs grok bot ruthless 6", "ruthless", 6),
+    ("play vs bot casual 4", "casual", 4),
+])
+def test_vs_bot_direct_start_with_tier_and_length(phrase, exp_tier, exp_len):
+    chat = f"direct-{phrase}"
+    r = cli.say(phrase, chat, "@alex", now=1000.0)
+    assert r["status"] == "started"
+    assert r["mode"] == "bot"
+    assert r["difficulty"] == exp_tier
+    if exp_len is not None:
+        assert r["length"] == exp_len
+    assert r["image"] and Path(r["image"]).is_file()
+    assert chr(0x2014) not in r["message"]
+
+
+# ---------- 3. Turn flow, wins, rematch, stop/quit/leave, scores ----------
+
+def test_human_goes_first_and_wins_with_rematch_and_scores():
+    chat = "bot-human-win"
+    start = cli.run("vs_bot", chat, "@alex", '{"difficulty": "ruthless", "length": "5"}',
+                    now=1000.0, secret="WATER", seed=10)
+    assert start["status"] == "started"
+    assert "You go first" in start["message"]
+    assert start["image"] and "-yt" in start["image"]
+
+    # First guess (not winning): bot replies in same turn
+    turn1 = cli.run("guess", chat, "@alex", "PLANT", now=1005.0, seed=11, bot_delay=0.0)
+    assert turn1["mode"] == "bot"
+    assert turn1["status"] in ("wrong_call", "probed", "won")
+    if turn1["status"] != "won":
+        assert turn1["bot_guess"]
+        assert turn1["image"] and Path(turn1["image"]).is_file()
+        assert "-yt" in turn1["image"]
+
+        # Human wins on turn 2
+        win = cli.run("guess", chat, "@alex", "WATER", now=1010.0, seed=12, bot_delay=0.0)
+        assert win["status"] == "won"
+        assert win["winner"] == "@alex"
+        assert [b["label"] for b in win["buttons"]] == ["Rematch", "Not now"]
+        assert "Ruthless" in win["message"]  # special respect when beating Ruthless
+        assert chr(0x2014) not in win["message"]
+        assert win["image"] and Path(win["image"]).is_file()
+
+        # Scores track vs. Grok Bot record
+        sc = cli.say("scores", chat, "@alex", now=1015.0)
+        assert sc["status"] == "scores"
+        assert "vs. Grok Bot: 1-0" in sc["message"]
+        assert "Ruthless 1-0" in sc["message"]
+
+        # Rematch starts another Ruthless 5-letter game
+        rm = cli.say("rematch", chat, "@alex", now=1020.0)
+        assert rm["status"] == "started"
+        assert rm["mode"] == "bot"
+        assert rm["difficulty"] == "ruthless"
+        assert rm["length"] == 5
+
+
+def test_bot_win_flow_and_not_now():
+    chat = "bot-wins"
+    # Start a 5-letter Sharp game with secret WATER
+    cli.run("vs_bot", chat, "@alex", '{"difficulty": "sharp", "length": "5"}',
+            now=1000.0, secret="WATER", seed=1)
+    # Seed the board with probes that leave WATER as the ONLY consistent candidate
+    with locked_chat(chat) as st:
+        g = st["game"]
+        for w in ("LATER", "WAFER", "WAGER", "WAVER"):
+            a, b = rules.clue("WATER", w)
+            g["probes"].append({"player": "@alex", "word": w, "a": a, "b": b, "kind": "call", "t": 1001.0})
+    # Human plays a non-winning probe -> Grok Bot sees 1 candidate (WATER) and wins!
+    res = cli.run("guess", chat, "@alex", "CAT", now=1005.0, seed=2, bot_delay=0.0)
+    assert res["status"] == "won"
+    assert res["winner"] == bot.BOT_NAME
+    assert res["word"] == "WATER"
+    assert [b["label"] for b in res["buttons"]] == ["Rematch", "Not now"]
+    assert res["image"] and Path(res["image"]).is_file()
+
+    # Check scores show 0-1
+    sc = cli.say("scores", chat, "@alex", now=1006.0)
+    assert "vs. Grok Bot: 0-1" in sc["message"]
+
+    # Clicking "Not now" replies cleanly
+    nn = cli.say("not now", chat, "@alex", now=1007.0)
+    assert nn["status"] == "not_now"
+    assert "vs bot" in nn["message"]
+
+
+def test_another_round_alias_works_for_bot_rematch():
+    chat = "bot-another-round"
+    cli.run("vs_bot", chat, "@alex", '{"difficulty": "casual", "length": "4"}',
+            now=1000.0, secret="WORD", seed=1)
+    cli.run("guess", chat, "@alex", "WORD", now=1005.0, seed=2, bot_delay=0.0)
+    rm = cli.say("another round", chat, "@alex", now=1010.0)
+    assert rm["status"] == "started"
+    assert rm["mode"] == "bot"
+    assert rm["difficulty"] == "casual"
+    assert rm["length"] == 4
+
+
+def test_stop_quit_leave_and_cancel_in_bot_game():
+    chat = "bot-stop"
+    cli.run("vs_bot", chat, "@alex", '{"difficulty": "sharp", "length": "5"}',
+            now=1000.0, secret="WATER", seed=1)
+    # "stop the game" confirms ending the vs. Bot round
+    s = cli.say("stop the game", chat, "@alex", now=1002.0)
+    assert s["status"] == "disambiguate"
+    assert "vs. Bot" in s["message"]
+    assert any(b["value"] == "vote cancel" for b in s["buttons"])
+
+    # "vote cancel" cancels and reveals the secret
+    c = cli.say("vote cancel", chat, "@alex", now=1003.0)
+    assert c["status"] == "cancelled"
+    assert c["word"] == "WATER"
+    assert [b["label"] for b in c["buttons"]] == ["Rematch", "Not now"]
+
+
+# ---------- 4. Key-moment banter & banter off suppression ----------
+
+def test_banter_off_suppresses_all_bot_banter():
+    chat = "bot-banter-off"
+    cli.say("banter off", chat, "@alex", now=1000.0)
+
+    # Opening: no banter line (only the 1-line header)
+    start = cli.run("vs_bot", chat, "@alex", '{"difficulty": "sharp", "length": "5"}',
+                    now=1001.0, secret="WATER", seed=1)
+    assert "\n" not in start["message"]
+
+    # 0-0 miss (would normally trigger zero_zero banter): suppressed!
+    turn = cli.run("guess", chat, "@alex", "BUMPY", now=1002.0, seed=2, bot_delay=0.0)
+    assert turn["banter_moment"] is None
+    assert turn["message"] == ""
+
+    # Win: no banter line (only the 1-line win header)
+    win = cli.run("guess", chat, "@alex", "WATER", now=1003.0, seed=3, bot_delay=0.0)
+    assert win["status"] == "won"
+    assert "\n" not in win["message"]
+
+
+def test_banter_key_moments_and_zero_em_dashes():
+    # Verify all banter lines across all tiers/moments are short and have zero em dashes
+    for tier, moments in bot._BANTER.items():
+        for moment, lines in moments.items():
+            assert len(lines) >= 1
+            for line in lines:
+                assert len(line) < 100, f"Banter too long ({len(line)}): {line}"
+                assert chr(0x2014) not in line, f"Em dash found in {tier}/{moment}: {line}"
+
+    # Verify detect_turn_moment fires only on key moments
+    assert bot.detect_turn_moment(5, (0, 0), (1, 0)) == "zero_zero"
+    assert bot.detect_turn_moment(5, (1, 0), (0, 0)) == "zero_zero"
+    assert bot.detect_turn_moment(5, (3, 1), (1, 0)) == "big_clue"
+    assert bot.detect_turn_moment(5, (2, 2), (1, 0)) == "big_clue"
+    assert bot.detect_turn_moment(5, (1, 0), (2, 0)) is None
+
+
+# ---------- 5. Light & Dark board rendering with Grok Bot label & YOUR TURN ----------
+
+def test_light_and_dark_bot_board_rendering():
+    chat = "bot-render"
+    cli.run("vs_bot", chat, "@alex", '{"difficulty": "sharp", "length": "5"}',
+            now=1000.0, secret="WATER", seed=1)
+    t1 = cli.run("guess", chat, "@alex", "PLANT", now=1002.0, seed=2, bot_delay=0.0)
+    light_img = Path(t1["image"])
+    assert light_img.is_file()
+    assert "-yt" in light_img.name
+    assert "-dark" not in light_img.name
+
+    # Switch to dark mode mid-round -> re-renders bot board in dark theme
+    dm = cli.say("dark mode", chat, "@alex", now=1003.0)
+    assert dm["status"] == "theme_set"
+    assert dm["theme"] == "dark"
+    dark_img = Path(dm["image"])
+    assert dark_img.is_file()
+    assert "-dark" in dark_img.name
+    assert "-yt" in dark_img.name
+
+    # Board spec contains Grok Bot header and both players
+    with locked_chat(chat) as st:
+        spec = game.bot_board_spec(st, st["game"], your_turn=True)
+    assert spec["header_label"] == "vs. Grok Bot · Sharp"
+    assert [p["name"] for p in spec["players"]] == ["@alex", "Grok Bot"]
+    assert spec["your_turn"] is True
+
+
+# ---------- 6. Switching from a shared room asks before leaving ----------
+
+def test_vs_bot_in_shared_room_asks_before_leaving(monkeypatch):
+    from nota import shared
+    monkeypatch.setattr(shared, "current_room", lambda chat: "ABCD")
+    r = cli.say("vs bot sharp 5", "room-chat", "@alex", now=1000.0)
+    assert r["status"] == "confirm_leave"
+    assert r["room"] == "ABCD"
+    assert any(b["value"] == "leave and vs bot sharp 5" for b in r["buttons"])

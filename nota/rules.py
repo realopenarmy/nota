@@ -88,3 +88,16 @@ def pick_secret(rng: random.Random | None = None, avoid: set[str] | frozenset[st
     pool = pool_for(avoid) or pool_for(frozenset()) or list(secret_words())
     weights = [LENGTH_WEIGHTS.get(len(w), 0.2) for w in pool]
     return rng.choices(pool, weights=weights, k=1)[0]
+
+
+@lru_cache(maxsize=1)
+def family_blocklist() -> frozenset[str]:
+    """Uppercase words filtered out when family-friendly mode is on."""
+    p = DATA / "family_blocklist.txt"
+    if not p.is_file():
+        return frozenset()
+    return frozenset(
+        line.strip().upper()
+        for line in p.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    )

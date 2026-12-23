@@ -183,7 +183,38 @@ SHARED_INVITE_RES = [
 # "new game with a friend" / "play with friends": open a room
 PLAY_FRIEND_RE = re.compile(r"^\s*(?:(?:start|play|new|open)\s+)?(?:a\s+)?(?:new\s+)?game\s+with\s+(?:a\s+)?friends?"
                             + _LEN + r"\s*[?.!]*\s*$", re.I)
-REMATCH_RE = re.compile(r"^\s*re-?match\s*[.!]*\s*$", re.I)
+REMATCH_RE = re.compile(r"^\s*(?:re-?match|another\s+round)\s*[.!]*\s*$", re.I)
+_BOT_TIER = r"(?:casual|sharp|ruthless)"
+_BOT_TAIL = r"(?:\s+(?:(" + _BOT_TIER + r")(?:\s+(\d+))?|(\d+)(?:\s+(" + _BOT_TIER + r"))?))?"
+VS_BOT_RE = re.compile(
+    r"^\s*(?:(?:play|start|new|begin)\s+)?(?:vs\.?|against|with)\s+(?:grok\s+)?bot" + _BOT_TAIL + r"\s*[.!?]*\s*$",
+    re.I,
+)
+LEAVE_PLAY_BOT_RE = re.compile(
+    r"^\s*leave\s+(?:the\s+|this\s+)?(?:room\s+)?and\s+(?:(?:play|start)\s+)?(?:vs\.?|against)\s+(?:grok\s+)?bot"
+    + _BOT_TAIL + r"\s*[.!?]*\s*$",
+    re.I,
+)
+
+
+def _bot_spec_from_match(m: re.Match) -> str:
+    tier = (m.group(1) or m.group(4) or "").lower() or None
+    length = m.group(2) or m.group(3) or None
+    return json.dumps({"difficulty": tier, "length": length})
+
+
+def _bot_think_delay(explicit: float | None = None) -> float:
+    if explicit is not None:
+        return max(0.0, float(explicit))
+    env = os.environ.get("NOTA_BOT_DELAY")
+    if env is not None and env.strip() != "":
+        try:
+            return max(0.0, float(env))
+        except ValueError:
+            pass
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return 0.0
+    return 1.2
 NEW_LENGTH_RE = re.compile(r"^\s*(?:new|another|different|change)\s+length\s*[?.!]*\s*$", re.I)
 STAY_DIRECT_RE = re.compile(r"^\s*stay\s+(?:here|in\s+(?:the\s+)?room)\s*[.!]*\s*$", re.I)
 STAY_RE = re.compile(r"^\s*stay\s*[.!]*\s*$", re.I)
@@ -205,6 +236,12 @@ BANTER_OFF_NOTICE = "Banter is off. Send one word to guess, or type banter on."
 
 
 def _pre_parse(text: str) -> tuple[str, str | None] | None:
+    m = LEAVE_PLAY_BOT_RE.match(text)
+    if m:
+        return "leave_play_bot", _bot_spec_from_match(m)
+    m = VS_BOT_RE.match(text)
+    if m:
+        return "vs_bot", _bot_spec_from_match(m)
     if STOP_GAME_RE.match(text):
         return "cancel_game", None
     if LEAVE_PHRASE_RE.match(text):
@@ -439,6 +476,90 @@ def leave_and_play_solo(chat: str, player: str | None, length: str | None, now: 
     return res
 
 
+def _bot_confirm_from_room(chat: str, spec_raw: str | None) -> dict:
+    """A vs. Bot command while in a shared room: ask before leaving; never leave silently."""
+    room = shared.current_room(chat) or ""
+    spec = json.loads(spec_raw) if spec_raw else {}
+    bits = []
+    if spec.get("difficulty"):
+        bits.append(spec["difficulty"])
+    if spec.get("length"):
+        bits.append(str(spec["length"]))
+    tail = (" " + " ".join(bits)) if bits else ""
+    q = f"You're in room {room}. Leave the room to play vs. Grok Bot?"
+    return {
+        "status": "confirm_leave",
+        "room": room,
+        "message": q,
+        "question": q,
+        "buttons": [
+            {"label": "Leave room & play vs. Bot", "value": f"leave and vs bot{tail}"},
+            {"label": "Stay", "value": "stay"},
+        ],
+        "renders": [],
+    }
+
+
+def _leave_and_play_bot(chat: str, player: str | None, spec_raw: str | None, now: float | None,
+                        msg_id: str | None, secret: str | None = None, seed: int | None = None) -> dict:
+    if shared.current_room(chat):
+        try:
+            left = shared.leave(chat)
+        except shared.ServerError:
+            return {"status": "error", "renders": [],
+                    "message": "Couldn't reach the Nota server. Try again in a moment."}
+        if left.get("status") == "error":
+            return left
+    return _bot_new(chat, player, spec_raw, now, msg_id, secret=secret, seed=seed)
+
+
+def _bot_new(chat: str, player: str | None, spec_raw: str | None, now: float | None, msg_id: str | None,
+             secret: str | None = None, seed: int | None = None) -> dict:
+    """Start a vs. Bot game, or prompt for Casual / Sharp / Ruthless if no tier was given."""
+    spec = json.loads(spec_raw) if spec_raw else {}
+    tier = spec.get("difficulty")
+    length = spec.get("length")
+    if length is not None:
+        _, err = rules.requested_length(length)
+        if err:
+            return {"status": "rejected", "message": err, "renders": []}
+    if not tier:
+        with locked_chat(chat) as st:
+            g = game.active_game(st)
+            if g:
+                bspec = game.bot_board_spec(st, g, your_turn=True) if game.is_bot_game(g) else game.board_spec(st, g)
+                return {"status": "game_active",
+                        "message": f"A game is going ({game.status_line(g)}). Keep guessing, or type stop the game.",
+                        "renders": [bspec]}
+        suffix = f" {length}" if length else ""
+        q = f"Pick Grok Bot's level ({length} letters):" if length else "Pick Grok Bot's level:"
+        return {
+            "status": "choose_difficulty",
+            "message": q,
+            "question": q,
+            "buttons": [
+                {"label": "Casual", "value": f"vs bot casual{suffix}"},
+                {"label": "Sharp", "value": f"vs bot sharp{suffix}"},
+                {"label": "Ruthless", "value": f"vs bot ruthless{suffix}"},
+            ],
+            "renders": [],
+        }
+    if not player:
+        raise SystemExit("--player is required for vs_bot")
+    t = now_ts(now)
+    rng = random.Random(seed) if seed is not None else None
+    banter_on = chat_banter(chat)
+    with locked_chat(chat) as st:
+        seen = st.setdefault("seen", {})
+        if msg_id and msg_id in seen:
+            return dict(seen[msg_id], duplicate=True)
+        res = game.new_bot_game(st, player, t, difficulty=tier, rng=rng, secret=secret, length=length,
+                                banter=banter_on)
+        if msg_id:
+            seen[msg_id] = res
+        return res
+
+
 def _solo_new(chat: str, player: str | None, length: str | None, now: float | None, msg_id: str | None) -> dict:
     """Start a solo game, exactly like 'new game [N]' (an active solo game is reported, not replaced)."""
     if not player:
@@ -477,11 +598,18 @@ def _solo_rematch(chat: str, player: str | None, now: float | None, msg_id: str 
         raise SystemExit("--player is required for rematch")
     t = now_ts(now)
     rng = random.Random(seed) if seed is not None else None
+    banter_on = chat_banter(chat)
     with locked_chat(chat) as st:
         seen = st.setdefault("seen", {})
         if msg_id and msg_id in seen:
             return dict(seen[msg_id], duplicate=True)
-        res = game.new_game(st, player, t, rng, secret, length=length)
+        if st.get("last_mode") == "bot":
+            tier = st.get("last_bot_difficulty", "sharp")
+            bot_len = st.get("last_bot_length", length)
+            res = game.new_bot_game(st, player, t, difficulty=tier, rng=rng, secret=secret, length=bot_len,
+                                    banter=banter_on)
+        else:
+            res = game.new_game(st, player, t, rng, secret, length=length)
         if msg_id:
             seen[msg_id] = res
         return res
@@ -534,7 +662,8 @@ def _active_board_info(chat: str, bubble_gone: bool = False) -> tuple[dict | Non
         g = game.active_game(st)
         if g:
             tried = {(p.get("word") or "").upper() for p in (g.get("probes") or []) if p.get("word")}
-            return {"mode": "solo", "length": len(g["secret"]), "tried": tried, "players": 1}, None
+            mode = "bot" if game.is_bot_game(g) else "solo"
+            return {"mode": mode, "length": len(g["secret"]), "tried": tried, "players": 1}, None
         return None, None
 
 
@@ -685,17 +814,18 @@ def _prompt(q: str, l1: str, v1: str, l2: str, v2: str) -> dict:
 def _solo_leave(cmd: str, chat: str) -> dict:
     """Leave words outside a shared room. Inside a room they never reach here."""
     info, _ = _active_board_info(chat)
+    label = "vs. Bot" if (info and info.get("mode") == "bot") else "solo"
     if cmd == "leave_bare":
         if info:
             if _word_can_be_guessed("leave", info):
-                return _prompt("Did you mean to guess LEAVE, or end this solo game?",
+                return _prompt(f"Did you mean to guess LEAVE, or end this {label} game?",
                                "Guess LEAVE", "guess leave", "End game", "vote cancel")
-            return _prompt("End this solo round and reveal the word?",
+            return _prompt(f"End this {label} round and reveal the word?",
                            "End game", "vote cancel", "Keep playing", "keep playing")
         return {"status": "not_in_room", "message": NOT_IN_ROOM, "renders": []}
     if cmd == "leave_game":
         if info:
-            return _prompt("End this solo round and reveal the word?",
+            return _prompt(f"End this {label} round and reveal the word?",
                            "End game", "vote cancel", "Keep playing", "keep playing")
         return {"status": "no_game", "message": "No game is running. Type new game or new shared game.", "renders": []}
     return {"status": "not_in_room", "message": NOT_IN_ROOM, "renders": []}
@@ -788,8 +918,15 @@ def _disambiguate(cmd: str) -> dict:
 
 
 def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: float | None = None,
-        msg_id: str | None = None, secret: str | None = None, seed: int | None = None) -> dict:
+        msg_id: str | None = None, secret: str | None = None, seed: int | None = None,
+        bot_delay: float | None = None) -> dict:
     in_room = shared.current_room(chat) is not None
+    if cmd == "vs_bot":
+        if in_room:
+            return finish(_bot_confirm_from_room(chat, word), chat, cmd)
+        return finish(_bot_new(chat, player, word, now, msg_id, secret=secret, seed=seed), chat, cmd)
+    if cmd == "leave_play_bot":
+        return finish(_leave_and_play_bot(chat, player, word, now, msg_id, secret=secret, seed=seed), chat, cmd)
     if in_room and cmd in ("leave_game", "leave_room"):
         cmd = "leave"  # inside a shared room every leave phrase leaves the room, as before
     if not in_room and cmd in ("leave_bare", "leave_game", "leave_room"):
@@ -841,7 +978,8 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             if in_room:
                 cmd, word = "vote", None
             else:  # solo: a cancel ends the game at once, so confirm first
-                return finish(_prompt("End this solo round and reveal the word?",
+                lbl = "vs. Bot" if info.get("mode") == "bot" else "solo"
+                return finish(_prompt(f"End this {lbl} round and reveal the word?",
                                       "End game", "vote cancel", "Keep playing", "keep playing"), chat, cmd)
     started_from_start = False
     if not in_room and (cmd == "start_direct" or (cmd == "start" and (word or "").isdigit())):
@@ -976,7 +1114,13 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
             shared.mark_listed_invites_shown(res["_listed_invite_ids"])
         return out
     if cmd == "not_now":
-        return finish(shared.not_now(chat), chat, cmd)  # the invite card's second button: harmless anywhere
+        nn = shared.not_now(chat)
+        if not in_room and nn.get("status") == "ignored":
+            with locked_chat(chat) as st:
+                if st.get("last_mode") == "bot" and not game.active_game(st):
+                    nn = {"status": "not_now", "message": "No problem. Type vs bot or new game whenever you're ready.",
+                          "renders": []}
+        return finish(nn, chat, cmd)  # the invite card's second button: harmless anywhere
     if cmd == "invite" and not in_room:
         return finish(shared.invite(chat, []), chat, cmd)
     if cmd == "invite_friend":
@@ -1035,6 +1179,13 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                 res = dict(seen[msg_id], duplicate=True)
             else:
                 if cmd == "bare":
+                    if (word or "").lower() == "family":
+                        ag = game.active_game(st)
+                        if not ag or len(ag["secret"]) < 6:
+                            res = game.set_family(st, True)
+                            if msg_id:
+                                seen[msg_id] = res
+                            return finish(res, chat, "family_set")
                     chatter = not rules.is_word(word or "") and (word or "").lower() in CHATTER
                     if chatter:
                         return {"status": "ignored", "message": "", "images": [], "image": None, "files": []}
@@ -1048,14 +1199,24 @@ def run(cmd: str, chat: str, player: str | None, word: str | None = None, now: f
                     cmd = "guess"
                 if cmd in ("new", "guess", "vote", "bare") and not player:
                     raise SystemExit(f"--player is required for {cmd}")
-                if cmd == "new":
+                if cmd == "family_set":
+                    res = game.set_family(st, (word or "").lower() == "on")
+                elif cmd == "new":
                     prefix = ("No shared room open, so I started a solo game. Type new shared game to play with friends."
                               if started_from_start else "New game!")
                     res = game.new_game(st, player, t, rng, secret, length=word, prefix=prefix)
                 elif cmd == "guess":
-                    res = game.guess(st, player, word or "", t)
+                    if game.is_bot_game(game.active_game(st)):
+                        banter_on = st.get("banter") is not False
+                        delay = _bot_think_delay(bot_delay)
+                        res = game.bot_guess(st, player, word or "", t, rng=rng, banter=banter_on, think_delay=delay)
+                    else:
+                        res = game.guess(st, player, word or "", t)
                 elif cmd == "vote":
-                    res = game.vote(st, player, t, rng, secret)
+                    if game.is_bot_game(game.active_game(st)):
+                        res = game.cancel_bot_game(st, player, t)
+                    else:
+                        res = game.vote(st, player, t, rng, secret)
                 elif cmd == "board":
                     res = game.board(st)
                 elif cmd == "scores":
